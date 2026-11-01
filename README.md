@@ -6,6 +6,8 @@
 
 ![预览](preview.png)
 
+> English README: [README.en.md](README.en.md)
+
 ---
 
 ## 快速开始
