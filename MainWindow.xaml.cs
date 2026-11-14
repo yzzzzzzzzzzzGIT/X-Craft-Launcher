@@ -90,6 +90,12 @@ namespace XCraft
             // 切回窗口时重算一次：游戏可能在窗口失焦期间起来了 / 退出了
             Activated += (s, e) =>
             {
+                // 兜底：无边框窗被最小化后再被激活（任务栏点一下），先真的还原回来
+                if (WindowState == WindowState.Minimized)
+                {
+                    WindowState = WindowState.Normal;
+                    Activate();
+                }
                 if (!_configApplied) return;
                 RefreshMultiState(true);
                 UpdateLaunchInfo();
@@ -98,6 +104,42 @@ namespace XCraft
         }
 
         private Account CurrentAccount => _config.SelectedAccount;
+
+        /// <summary>
+        /// WindowStyle=None + WindowChrome CaptionHeight=0 让 WPF 用 WS_POPUP 建窗，
+        /// 缺 WS_MINIMIZEBOX / WS_MAXIMIZEBOX / WS_SYSMENU 时最小化后任务栏点不回来。
+        /// 这里补上风格位，并挂一个 WM_SYSCOMMAND 钩子接 SC_RESTORE。
+        /// </summary>
+        protected override void OnSourceInitialized(EventArgs e)
+        {
+            base.OnSourceInitialized(e);
+            var helper = new System.Windows.Interop.WindowInteropHelper(this);
+            IntPtr hwnd = helper.Handle;
+            int style = NativeMethods.GetWindowLong(hwnd, NativeMethods.GWL_STYLE);
+            style |= NativeMethods.WS_MINIMIZEBOX | NativeMethods.WS_MAXIMIZEBOX | NativeMethods.WS_SYSMENU;
+            NativeMethods.SetWindowLong(hwnd, NativeMethods.GWL_STYLE, style);
+
+            System.Windows.Interop.HwndSource source = System.Windows.Interop.HwndSource.FromHwnd(hwnd);
+            if (source != null) source.AddHook(WndProcRestore);
+        }
+
+        private IntPtr WndProcRestore(IntPtr hwnd, int msg, IntPtr wParam, IntPtr lParam, ref bool handled)
+        {
+            if (msg == NativeMethods.WM_SYSCOMMAND)
+            {
+                int cmd = wParam.ToInt32() & 0xFFF0;
+                if (cmd == NativeMethods.SC_RESTORE)
+                {
+                    if (WindowState == WindowState.Minimized)
+                    {
+                        WindowState = WindowState.Normal;
+                        Activate();
+                        handled = true;
+                    }
+                }
+            }
+            return IntPtr.Zero;
+        }
 
         private void OnLoaded(object sender, RoutedEventArgs e)
         {
@@ -1215,6 +1257,9 @@ namespace XCraft
                             sameVersion, warn, note);
 
                         if (!warn && !capacity) return;
+
+                        // 主窗最小化时 Owner 也是隐藏的，CenterOwner 对话框会跟着看不见，先还原
+                        if (WindowState == WindowState.Minimized) WindowState = WindowState.Normal;
 
                         var dialog = new Views.MultiWarnWindow(warn, _instances.Snapshot(), capacity, share,
                             TierText(_config)) { Owner = this };

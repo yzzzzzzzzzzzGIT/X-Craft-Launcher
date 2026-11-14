@@ -143,6 +143,7 @@
     <Compile Include="Core\ModpackInstaller.cs" />
     <Compile Include="Core\Modrinth.cs" />
     <Compile Include="Core\ModrinthDetails.cs" />
+    <Compile Include="Core\NativeMethods.cs" />
     <Compile Include="Core\OptiFine.cs" />
     <Compile Include="Core\PackExporter.cs" />
     <Compile Include="Core\SourceBench.cs" />

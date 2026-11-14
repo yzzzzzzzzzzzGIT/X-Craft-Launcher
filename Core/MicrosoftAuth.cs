@@ -179,8 +179,17 @@ namespace XCraft.Core
             }
             catch (HttpRequestException ex)
             {
+                // 401 的两个真实来源：① client_id 没进 Minecraft Services 的白名单
+                // （Mojang 人工审批，与账号是否拥有 Java 版无关）；② 账号确实没有 Java 版。
+                // 以前这里只提「没有 Java 版所有权」，把人带偏过。
+                string detail = ex.Message ?? "";
+                bool appNotRegistered = detail.IndexOf("Invalid app registration", StringComparison.OrdinalIgnoreCase) >= 0;
                 throw new InvalidOperationException(
-                    "Minecraft 登录被拒绝（这一步出 401 通常是 Xbox 账号没有 Java 版所有权，或者 XSTS 的 RelyingParty 不对）：" + ex.Message);
+                    appNotRegistered
+                        ? "Minecraft 登录被拒绝：当前使用的 client_id 未通过 Minecraft Services 白名单审批"
+                          + "（这是 Mojang 对第三方启动器应用的人工审核，跟你的账号有没有 Java 版无关）。"
+                          + "详情见 https://aka.ms/AppRegistration 。原始响应：" + detail
+                        : "Minecraft 登录被拒绝（这一步出 401 可能是该账号没有 Java 版所有权，或 client_id 未过白名单）：" + detail);
             }
 
             var login = Json.ParseText(loginText);

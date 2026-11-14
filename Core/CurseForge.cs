@@ -99,8 +99,11 @@ namespace XCraft.Core
             }
             body.Append("]}");
 
+            // PostAsync 签名是 (url, body, contentType, bearer, ct, headerName, headerValue)，
+            // 这里必须把 "x-api-key" 和 apiKey 两个参数分开传；原先只传了 apiKey，
+            // 它被当成 headerName，headerValue 为 null，请求根本没带鉴权头。
             string text = Downloader.PostAsync(Api + "/fingerprints", body.ToString(), "application/json",
-                null, CancellationToken.None, apiKey).GetAwaiter().GetResult();
+                null, CancellationToken.None, "x-api-key", apiKey).GetAwaiter().GetResult();
             return ParseFingerprintResponse(text, fingerprints);
         }
 
