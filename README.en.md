@@ -104,3 +104,7 @@ Self-test (does not start the game):
 - Not affiliated with Mojang or Microsoft in any way
 - For learning and personal use only; please buy the game
 - Version JSON handling follows the publicly observable behaviour of PCL2; the code here is an independent implementation
+
+## License
+
+Original material owned by the project's rights holders is licensed under [CC BY-NC-SA 4.0](https://creativecommons.org/licenses/by-nc-sa/4.0/). See [LICENSE](LICENSE) for the full terms. Third-party components, assets, and trademarks remain subject to their respective licenses and rights notices; they are not relicensed by this project.

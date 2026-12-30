@@ -106,3 +106,7 @@
 - 本项目与 Mojang、Microsoft 无任何关联
 - 只供学习交流，请支持正版
 - 启动内核的版本 JSON 处理方式参考了 PCL2 的公开行为，代码为本项目独立实现
+
+## 许可证
+
+本项目中由项目权利人拥有权利的原创材料采用 [CC BY-NC-SA 4.0（署名-非商业性使用-相同方式共享 4.0 国际）](https://creativecommons.org/licenses/by-nc-sa/4.0/deed.zh-hans) 许可，完整条款见 [LICENSE](LICENSE)。第三方组件、素材和商标仍适用其各自的许可或权利声明，不因本项目许可而重新授权。
