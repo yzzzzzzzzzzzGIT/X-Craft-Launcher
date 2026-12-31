@@ -1,0 +1,3 @@
+User-agent: *
+Allow: /
+Sitemap: https://xcl.yz3.ren/sitemap.xml
