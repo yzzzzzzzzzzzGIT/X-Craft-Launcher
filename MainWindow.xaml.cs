@@ -16,15 +16,19 @@ using Microsoft.Web.WebView2.Core;
 using Microsoft.Web.WebView2.Wpf;
 using XCraft.Core;
 using XCraft.Themes;
+using XCraft.Views;
 using WinForms = System.Windows.Forms;
 
 namespace XCraft
 {
     public partial class MainWindow : Window
     {
-        private static readonly string[] NavigationOrder = { "home", "instance", "download", "online", "settings", "account", "about" };
+        private static readonly string[] NavigationOrder =
+            { "home", "instance", "download", "online", "experimental", "settings", "more", "account" };
 
         private readonly Config _config = Config.Load();
+        private DownloadView _mapDownloadView;
+        private Account _guestAccount;
         private readonly DispatcherTimer _hintTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(8) };
         private readonly TerracottaBroker _terracotta = new TerracottaBroker();
         private readonly CancellationTokenSource _terracottaLifetime = new CancellationTokenSource();
@@ -65,33 +69,22 @@ namespace XCraft
         public MainWindow()
         {
             Motion.ReduceMotion = _config.ReduceMotion;
-            _config.Theme = _config.Theme == "Coast" ? "Coast" : "Twilight";
+            _config.Theme = NormalizeAppearanceTheme(_config.Theme);
             _palettes["Twilight"] = Application.Current.Resources.MergedDictionaries[0];
-            if (_config.Theme == "Coast") LoadPalette(_config.Theme);
+            LoadPalette(_config.Theme);
             InitializeComponent();
+            ((Panel)AboutPage.Parent).Children.Remove(AboutPage);
+            ((Panel)ExperimentalPreferences.Parent).Children.Remove(ExperimentalPreferences);
+            ExperimentalPreferences.Visibility = Visibility.Visible;
+            _brightnessSaveTimer.Tick += SaveInterfaceBrightness;
             AboutVersion.Text = "版本 " + typeof(MainWindow).Assembly.GetName().Version.ToString(3);
             var workArea = SystemParameters.WorkArea;
             Width = Math.Max(MinWidth, Math.Round(workArea.Width * 0.655));
             Height = Math.Max(MinHeight, Math.Round(workArea.Height * 0.70));
             StateChanged += OnWindowStateChanged;
 
-            _downloadView = new Views.DownloadView
-            {
-                GameDirProvider = () => _config.GameDir,
-                GameDirsProvider = () => _config.GameDirs,
-                CurseForgeKeyProvider = () => CurseForge.DefaultApiKey,
-                JavaPathProvider = () => (JavaCombo.SelectedItem as JavaEntry)?.Path,
-                GameJavaProvider = PickGameJava,
-                IsolationProvider = _config.IsolateInstance,
-                NewIsolationProvider = _config.ShouldIsolateNew,
-                RecordInstallIsolation = RecordInstalledIsolation,
-                CanInstall = () => !_changingInstance,
-                InstancesProvider = () => _availableInstances,
-                SelectedInstanceProvider = () => SelectedInstance,
-                Report = (message, isError) => Hint(message, isError),
-                OnJavaChanged = DetectJava,
-                OnInstalled = RefreshVersions
-            };
+            _downloadView = CreateDownloadView();
+            _downloadView.HideMapCategory();
 
             _instanceView = new Views.InstanceView
             {
@@ -134,15 +127,21 @@ namespace XCraft
             };
             Loaded += OnLoaded;
             Closing += (s, e) => SaveConfig();
+            IsVisibleChanged += (s, e) => SyncAppearancePlayback();
             var memoryTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(3) };
             memoryTimer.Tick += (s, e) =>
             {
+                if (IsVisible) UpdateAutomaticTheme();
                 if (IsVisible && (_currentPage == "home" || _currentPage == "settings")) UpdateLaunchInfo();
             };
             memoryTimer.Start();
             Closed += (s, e) => memoryTimer.Stop();
             Closed += (s, e) =>
             {
+                _brightnessSaveTimer.Stop();
+                CloseBackdropVideo();
+                ClosePageBannerVideo(BannerImage);
+                ClosePageBannerVideo(AboutBannerImage);
                 _terracottaLifetime.Cancel();
                 try { DisposeTerracottaWeb(); }
                 finally { _terracotta.Dispose(); }
@@ -150,6 +149,48 @@ namespace XCraft
         }
 
         private Account CurrentAccount => _config.SelectedAccount;
+
+        private bool InstallationInProgress =>
+            _downloadView.InstallationInProgress || _mapDownloadView?.InstallationInProgress == true;
+
+        private DownloadView CreateDownloadView() => new DownloadView
+        {
+            GameDirProvider = () => _config.GameDir,
+            GameDirsProvider = () => _config.GameDirs,
+            CurseForgeKeyProvider = () => CurseForge.DefaultApiKey,
+            JavaPathProvider = () => (JavaCombo.SelectedItem as JavaEntry)?.Path,
+            GameJavaProvider = PickGameJava,
+            IsolationProvider = _config.IsolateInstance,
+            NewIsolationProvider = _config.ShouldIsolateNew,
+            RecordInstallIsolation = RecordInstalledIsolation,
+            CanInstall = () => !_changingInstance && !InstallationInProgress,
+            InstancesProvider = () => _availableInstances,
+            SelectedInstanceProvider = () => SelectedInstance,
+            Report = (message, isError) => Hint(message, isError),
+            FavoritesProvider = () => _config.ResourceFavorites ?? (_config.ResourceFavorites = new List<ResourceFavorite>()),
+            SaveFavorites = () => _config.Save(),
+            OnJavaChanged = DetectJava,
+            OnInstalled = RefreshVersions
+        };
+
+        private DownloadView CreateMapDownloadView()
+        {
+            if (_mapDownloadView != null) return _mapDownloadView;
+            _mapDownloadView = CreateDownloadView();
+            _mapDownloadView.UseMapCategory();
+            return _mapDownloadView;
+        }
+
+        private void GuestMode_Changed(object sender, RoutedEventArgs e)
+        {
+            if (((CheckBox)sender).IsChecked == true)
+            {
+                if (_guestAccount == null)
+                    _guestAccount = new Account { Name = "Guest_" + Guid.NewGuid().ToString("N").Substring(0, 8) };
+                Hint("本次会话将以 " + _guestAccount.Name + " 启动游戏。", false);
+            }
+            else Hint("游戏启动将使用当前账户。", false);
+        }
 
         private void OnLoaded(object sender, RoutedEventArgs e)
         {
@@ -166,6 +207,8 @@ namespace XCraft
                 if (arg == "--page=download") ShowPage("download");
                 else if (arg == "--page=instance") ShowPage("instance");
                 else if (arg == "--page=online") ShowPage("online");
+                else if (arg == "--page=more") ShowPage("more");
+                else if (arg == "--page=experimental") ShowPage("experimental");
                 else if (arg == "--page=settings") ShowPage("settings");
                 else if (arg == "--page=account") ShowPage("account");
                 else if (arg == "--page=about") ShowPage("about");
@@ -269,35 +312,48 @@ namespace XCraft
 
         private void LoadPalette(string theme)
         {
-            // 仅替换调色板。缓存已用的字典，切回时无需重复解码全尺寸插画。
-            if (!_palettes.TryGetValue(theme, out var palette))
+            string baseTheme = IsLightTheme(theme) ? "Coast" : "Twilight";
+            if (!_palettes.TryGetValue(baseTheme, out var palette))
             {
                 palette = new ResourceDictionary
                 {
-                    Source = new Uri("pack://application:,,,/Themes/" + theme + ".xaml", UriKind.Absolute)
+                    Source = new Uri("pack://application:,,,/Themes/" + baseTheme + ".xaml", UriKind.Absolute)
                 };
-                _palettes.Add(theme, palette);
+                _palettes.Add(baseTheme, palette);
             }
-            Application.Current.Resources.MergedDictionaries[0] = palette;
+            var dictionaries = Application.Current.Resources.MergedDictionaries;
+            if (_glassPalette != null) dictionaries.Remove(_glassPalette);
+            if (dictionaries[0] != palette) dictionaries[0] = palette;
+            _glassPalette = IsLiquidTheme(theme) ? LiquidGlass.CreatePalette(IsLightTheme(theme)) : null;
+            if (_glassPalette != null) dictionaries.Add(_glassPalette);
         }
 
         private void UpdateThemeUi()
         {
-            bool coast = _config.Theme == "Coast";
+            bool coast = IsLightTheme(_config.Theme);
             ThemeIcon.Data = (Geometry)FindResource(coast ? "SunIcon" : "MoonIcon");
             ThemeButton.ToolTip = "切换主题";
-            (coast ? CoastOption : TwilightOption).IsChecked = true;
+            GetThemeOption(coast, IsLiquidTheme(_config.Theme)).IsChecked = true;
+            UpdateInterfaceBrightness();
+            ApplyBackdropMaterial();
         }
 
         private void ThemeButton_Click(object sender, RoutedEventArgs e)
         {
-            (_config.Theme == "Coast" ? TwilightOption : CoastOption).IsChecked = true;
+            GetThemeOption(!IsLightTheme(_config.Theme), IsLiquidTheme(_config.Theme)).IsChecked = true;
         }
 
         private void ThemeOption_Checked(object sender, RoutedEventArgs e)
         {
             if (!_configApplied) return;
             string theme = (string)((RadioButton)sender).Tag;
+            if (theme == _config.Theme) return;
+            ThemeModeBox.SelectedIndex = 0;
+            ApplyTheme(theme);
+        }
+
+        private void ApplyTheme(string theme)
+        {
             if (theme == _config.Theme) return;
             Motion.FadeBackdrop(PreviousBanner, BannerImage.Background);
             LoadPalette(theme);
@@ -358,7 +414,8 @@ namespace XCraft
             MaxButton.ToolTip = maximized ? "还原" : "最大化";
             MaxIcon.Data = Geometry.Parse(maximized ? "M1 4 H9 V12 H1 Z M4 3 V1 H12 V9 H10" : "M1 1 H11 V11 H1 Z");
             WindowFrame.Padding = new Thickness(maximized ? SystemParameters.WindowResizeBorderThickness.Left : 0);
-            WindowFrame.CornerRadius = new CornerRadius(maximized ? 0 : 6);
+            UpdateBackdropFrame();
+            SyncAppearancePlayback();
         }
 
         private void Min_Click(object sender, RoutedEventArgs e) => WindowState = WindowState.Minimized;
@@ -374,12 +431,16 @@ namespace XCraft
             ShowPage((sender as FrameworkElement)?.Tag as string ?? "home");
         }
 
-        private void Shell_SizeChanged(object sender, SizeChangedEventArgs e) => UpdateNavIndicator(false);
+        private void Shell_SizeChanged(object sender, SizeChangedEventArgs e)
+        {
+            UpdateBackdropClip();
+            UpdateNavIndicator(false);
+        }
 
         private void UpdateNavIndicator(bool animate)
         {
             if (NavIndicator == null || !ShellLayout.IsVisible) return;
-            var selected = new[] { NavHome, NavInstance, NavDownload, NavOnline, NavSettings, NavAbout }
+            var selected = new[] { NavHome, NavInstance, NavDownload, NavOnline, NavExperimental, NavSettings, NavMore }
                 .FirstOrDefault(button => button?.IsChecked == true);
             if (selected == null)
             {
@@ -401,6 +462,8 @@ namespace XCraft
         /// </summary>
         private void ShowPage(string tag)
         {
+            bool showCredits = tag == "about";
+            if (showCredits) tag = "more";
             if (tag == null) tag = "home";
             if (_currentPage == "settings" && tag != "settings") SaveConfig();
             bool changed = _currentPage != tag;
@@ -424,17 +487,34 @@ namespace XCraft
                     PageTitle.Text = "下载中心";
                     break;
                 case "online": page = OnlinePage; PageTitle.Text = "联机"; break;
+                case "more":
+                    if (MoreHost.Content == null)
+                        MoreHost.Content = new AdditionalFeaturesView(this, _config, () => SelectedInstance, HasRunningInstance,
+                            AboutPage, ExperimentalPreferences, CreateMapDownloadView, false);
+                    if (showCredits) ((AdditionalFeaturesView)MoreHost.Content).SelectTab("关于与致谢");
+                    ((AdditionalFeaturesView)MoreHost.Content).Refresh();
+                    page = MoreHost;
+                    PageTitle.Text = "更多";
+                    break;
+                case "experimental":
+                    if (ExperimentalHost.Content == null)
+                        ExperimentalHost.Content = new AdditionalFeaturesView(this, _config, () => SelectedInstance, HasRunningInstance,
+                            AboutPage, ExperimentalPreferences, CreateMapDownloadView, true);
+                    ((AdditionalFeaturesView)ExperimentalHost.Content).Refresh();
+                    page = ExperimentalHost;
+                    PageTitle.Text = "实验性功能";
+                    break;
                 case "account":
                     if (AccountHost.Content == null) AccountHost.Content = _accountView;
                     page = AccountHost;
                     PageTitle.Text = "账户";
                     break;
                 case "settings": page = SettingsHost; PageTitle.Text = "设置"; break;
-                case "about": page = AboutPage; PageTitle.Text = "关于"; break;
                 default: page = HomePage; PageTitle.Text = "欢迎回来，" + CurrentAccount?.Name; break;
             }
 
-            foreach (var view in new FrameworkElement[] { HomePage, InstanceHost, DownloadHost, OnlinePage, SettingsHost, AccountHost, AboutPage })
+            foreach (var view in new FrameworkElement[]
+                { HomePage, InstanceHost, DownloadHost, OnlinePage, MoreHost, ExperimentalHost, SettingsHost, AccountHost })
             {
                 if (view != page) Motion.StopEnter(view);
                 view.Visibility = view == page ? Visibility.Visible : Visibility.Collapsed;
@@ -452,8 +532,9 @@ namespace XCraft
                 NavInstance.IsChecked = tag == "instance";
                 NavOnline.IsChecked = tag == "online";
                 NavDownload.IsChecked = tag == "download";
+                NavMore.IsChecked = tag == "more";
+                NavExperimental.IsChecked = tag == "experimental";
                 NavSettings.IsChecked = tag == "settings";
-                NavAbout.IsChecked = tag == "about";
             }
             finally
             {
@@ -582,7 +663,7 @@ namespace XCraft
             string input = TerracottaCssColor("InputBrush");
             string line = TerracottaCssColor("InputLineBrush");
             string secondary = TerracottaCssColor("SubBrush");
-            string scheme = _config.Theme == "Coast" ? "light" : "dark";
+            string scheme = IsLightTheme(_config.Theme) ? "light" : "dark";
             string css = "html, body { background: " + background + " !important; color: " + text
                 + "; color-scheme: " + scheme + "; }"
                 + "#page-title { background: none; color: " + accent + "; }"
@@ -603,7 +684,8 @@ namespace XCraft
 
         private string TerracottaCssColor(string key)
         {
-            var color = ((SolidColorBrush)FindResource(key)).Color;
+            var palette = _palettes[IsLightTheme(_config.Theme) ? "Coast" : "Twilight"];
+            var color = ((SolidColorBrush)palette[key]).Color;
             return $"#{color.R:X2}{color.G:X2}{color.B:X2}";
         }
 
@@ -657,6 +739,10 @@ namespace XCraft
         private void ApplyConfigCore()
         {
             UpdateThemeUi();
+            ThemeModeBox.SelectedIndex = Math.Max(0, Math.Min(2, _config.ThemeMode));
+            UpdateAutomaticTheme();
+            RestoreBackdrop();
+            RestorePageBanners();
             ReduceMotionBox.IsChecked = _config.ReduceMotion;
             SmoothScrollBox.IsChecked = _config.SmoothScroll;
             BannerArtworkBox.IsChecked = _config.ShowBannerArtwork;
@@ -1543,7 +1629,7 @@ namespace XCraft
             e.Handled = true;
             e.Effects = (e.AllowedEffects & DragDropEffects.Copy) != 0
                 && e.Data.GetData(DataFormats.FileDrop, false) is string[] paths && paths.Any(IsImportFile)
-                && !_downloadView.InstallationInProgress && !_changingInstance
+                && !InstallationInProgress && !_changingInstance
                 ? DragDropEffects.Copy : DragDropEffects.None;
         }
 
@@ -1568,7 +1654,7 @@ namespace XCraft
 
         private void QueueLocalImports(IEnumerable<string> paths)
         {
-            if (_downloadView.InstallationInProgress || _changingInstance || _launching)
+            if (InstallationInProgress || _changingInstance || _launching)
             {
                 Hint("请等待当前的安装或实例操作结束。", true);
                 return;
@@ -1627,7 +1713,7 @@ namespace XCraft
         private async void RemoveInstance_Click(object sender, RoutedEventArgs e)
         {
             if (!((sender as FrameworkElement)?.Tag is GameVersion version) || _changingInstance || _launching || !CheckButton.IsEnabled) return;
-            if (_downloadView.InstallationInProgress)
+            if (InstallationInProgress)
             {
                 Hint("请等待下载中心的安装结束再移除实例。", true);
                 return;
@@ -1666,7 +1752,7 @@ namespace XCraft
         private async Task ReplaceInstanceLoaderAsync(GameVersion version, LoaderKind kind, string loaderVersion,
             Action<string> status, CancellationToken token)
         {
-            if (_changingInstance || _launching || !CheckButton.IsEnabled || _downloadView.InstallationInProgress)
+            if (_changingInstance || _launching || !CheckButton.IsEnabled || InstallationInProgress)
                 throw new InvalidOperationException("请等待当前实例操作结束。");
 
             if (HasRunningInstance(version)) throw new InvalidOperationException("请先退出正在运行的实例。");
@@ -1900,7 +1986,7 @@ namespace XCraft
             int launcherWidth = (int)ActualWidth;
             int launcherHeight = (int)ActualHeight;
             int visibility = preferences?.LauncherVisibility ?? _config.LauncherVisibility;
-            var account = CurrentAccount?.Clone();
+            var account = (GuestModeBox.IsChecked == true ? _guestAccount : CurrentAccount)?.Clone();
             Process process = null;
             try
             {

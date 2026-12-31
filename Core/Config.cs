@@ -42,6 +42,15 @@ namespace XCraft.Core
     public class Config
     {
         public string Theme { get; set; } = "Twilight";
+        public int ThemeMode { get; set; }
+        public int DarkAppearanceBrightness { get; set; } = 0;
+        public int LightAppearanceBrightness { get; set; } = 100;
+        public string BackgroundImagePath { get; set; } = "";
+        public string BackgroundVideoPath { get; set; } = "";
+        public string HomeBannerImagePath { get; set; } = "";
+        public string AboutBannerImagePath { get; set; } = "";
+        public string HomeBannerVideoPath { get; set; } = "";
+        public string AboutBannerVideoPath { get; set; } = "";
         public bool ReduceMotion { get; set; }
         public int AnimationSpeed { get; set; } = 1;
         public bool AnimatePageTransitions { get; set; } = true;
@@ -91,6 +100,13 @@ namespace XCraft.Core
         }
 
         public string GameDir { get; set; } = "";
+        // Preserve registrations written by releases that exposed local server management.
+        public List<Dictionary<string, object>> LocalServers { get; set; }
+        public List<string> BedrockPackages { get; set; } = new List<string>();
+        public List<string> ExecutablePluginPackages { get; set; } = new List<string>();
+        public string ReferencePluginHostPath { get; set; }
+        public List<string> DllPluginPackages { get; set; } = new List<string>();
+        public List<ResourceFavorite> ResourceFavorites { get; set; } = new List<ResourceFavorite>();
         public string JavaPath { get; set; } = "";
         public string PlayerName { get; set; } = "Steve";
         public int MaxMemoryMb { get; set; } = 4096;

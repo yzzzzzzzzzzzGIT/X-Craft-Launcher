@@ -17,6 +17,15 @@ namespace XCraft
         {
             foreach (string arg in e.Args ?? new string[0])
             {
+                const string pluginArgument = "--plugin-api=";
+                if (arg.StartsWith(pluginArgument, StringComparison.OrdinalIgnoreCase))
+                {
+                    string path = arg.Substring(pluginArgument.Length).Trim('"');
+                    try { Shutdown(string.IsNullOrWhiteSpace(path) ? 2 : Core.LauncherPlugins.RunRequest(path)); }
+                    catch (Exception ex) when (ex is ArgumentException || ex is IOException || ex is UnauthorizedAccessException)
+                    { Shutdown(2); }
+                    return;
+                }
                 const string workerArgument = "--terracotta-worker=";
                 if (arg.StartsWith(workerArgument, StringComparison.Ordinal))
                 {

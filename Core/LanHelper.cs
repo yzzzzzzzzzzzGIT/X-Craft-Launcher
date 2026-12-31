@@ -135,7 +135,7 @@ namespace XCraft.Core
             }
 
             var lines = hint.Lines;
-            lines.Add("端口映射 / 局域网提示（不含 PCL 的联机房间协议）");
+            lines.Add("端口映射 / 局域网提示");
 
             if (hint.HasPort)
             {
@@ -151,7 +151,7 @@ namespace XCraft.Core
             }
 
             lines.Add("· 连不上先查三件事：同一局域网、Windows 防火墙放行 javaw.exe、双方游戏版本和模组完全一致。");
-            lines.Add("· 跨网络（不在同一个局域网）需要端口映射或内网穿透；本启动器不做 UDP 打洞，也不做 PCL 的联机房间。");
+            lines.Add("· 不在同一个局域网时，可以使用联机页的房间功能。");
             return hint;
         }
 

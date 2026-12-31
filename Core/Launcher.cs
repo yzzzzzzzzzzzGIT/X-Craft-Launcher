@@ -203,7 +203,7 @@ namespace XCraft.Core
                 { "classpath", classpathText },
                 { "classpath_separator", ";" },
                 { "launcher_name", "XCraftLauncher" },
-                { "launcher_version", "1.0.1" },
+                { "launcher_version", "1.1.0" },
                 { "resolution_width", gameWidth.ToString() },
                 { "resolution_height", gameHeight.ToString() },
                 { "user_properties", "{}" }
@@ -224,7 +224,7 @@ namespace XCraft.Core
             args.Add("-Dfile.encoding=UTF-8");
             args.Add("-Dlog4j2.formatMsgNoLookups=true");
             args.Add("-Dminecraft.launcher.brand=XCraftLauncher");
-            args.Add("-Dminecraft.launcher.version=1.0.1");
+            args.Add("-Dminecraft.launcher.version=1.1.0");
             // 多开识别标记：重启启动器后靠命令行里的这个参数认回自己拉起的实例
             args.Add(MultiInstance.MarkerPrefix + version.Id);
 

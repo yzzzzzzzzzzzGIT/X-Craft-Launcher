@@ -11,6 +11,16 @@
         TextOptions.TextFormattingMode="Display" UseLayoutRounding="True" SnapsToDevicePixels="True"
         ui:Motion.SmoothScroll="True">
     <Window.Resources>
+        <ImageBrush x:Key="TwilightGlassPreview" Stretch="UniformToFill">
+            <ImageBrush.ImageSource>
+                <BitmapImage DecodePixelWidth="540" UriSource="/Assets/Twilight.png" />
+            </ImageBrush.ImageSource>
+        </ImageBrush>
+        <ImageBrush x:Key="CoastGlassPreview" Stretch="UniformToFill">
+            <ImageBrush.ImageSource>
+                <BitmapImage DecodePixelWidth="540" UriSource="/Assets/Coast.png" />
+            </ImageBrush.ImageSource>
+        </ImageBrush>
         <ImageBrush x:Key="LaunchBackdrop" ImageSource="/Assets/LaunchSquare.jpg" Stretch="UniformToFill" />
         <LinearGradientBrush x:Key="LaunchBottomShade" StartPoint="0,0.30" EndPoint="0,1">
             <GradientStop Color="#00111223" Offset="0" />
@@ -89,11 +99,28 @@
     </shell:WindowChrome.WindowChrome>
 
     <Border x:Name="WindowFrame" Background="{DynamicResource BgBrush}" BorderBrush="{DynamicResource LineBrush}" BorderThickness="1" CornerRadius="6">
-        <Grid x:Name="ShellLayout" SizeChanged="Shell_SizeChanged">
+        <Grid x:Name="ShellLayout" ClipToBounds="True" SizeChanged="Shell_SizeChanged">
             <Grid.ColumnDefinitions>
                 <ColumnDefinition Width="194" />
                 <ColumnDefinition Width="*" />
             </Grid.ColumnDefinitions>
+
+            <Grid Grid.ColumnSpan="2" IsHitTestVisible="False" ClipToBounds="True">
+                <Grid x:Name="BackdropFrost">
+                    <Grid x:Name="BackdropMedia" ClipToBounds="True" SizeChanged="BackdropMedia_SizeChanged">
+                        <Border x:Name="BackdropArtwork" Visibility="Collapsed" Background="{DynamicResource PanoramaBrush}" />
+                    </Grid>
+                </Grid>
+                <Border x:Name="BackdropThemeLayer" />
+                <Border x:Name="BackdropGlassTint" Visibility="Collapsed">
+                    <Border.Background>
+                        <RadialGradientBrush Center="0.22,0.24" GradientOrigin="0.22,0.24" RadiusX="0.82" RadiusY="0.9">
+                            <GradientStop Color="#20FFFFFF" Offset="0" />
+                            <GradientStop Color="#00FFFFFF" Offset="0.7" />
+                        </RadialGradientBrush>
+                    </Border.Background>
+                </Border>
+            </Grid>
 
             <!-- 侧栏在页面切换时保持静止，账户菜单贴近当前玩家。 -->
             <Border Background="{DynamicResource SidebarBrush}" BorderBrush="{DynamicResource LineBrush}" BorderThickness="0,0,1,0">
@@ -149,11 +176,11 @@
                             <TextBlock Text="设置" VerticalAlignment="Center" />
                         </DockPanel>
                     </RadioButton>
-                    <RadioButton x:Name="NavAbout" GroupName="nav" Tag="about" Checked="Nav_Checked"
-                                 Style="{StaticResource NavButton}" AutomationProperties.Name="关于">
+                    <RadioButton x:Name="NavMore" GroupName="nav" Tag="more" Checked="Nav_Checked"
+                                 Style="{StaticResource NavButton}" AutomationProperties.Name="更多">
                         <DockPanel>
                             <Path Style="{StaticResource NavIcon}" Data="{StaticResource InfoIcon}" />
-                            <TextBlock Text="关于" VerticalAlignment="Center" />
+                            <TextBlock Text="更多" VerticalAlignment="Center" />
                         </DockPanel>
                     </RadioButton>
                     </StackPanel>
@@ -184,6 +211,13 @@
                         <DockPanel>
                             <Path Style="{StaticResource NavIcon}" Data="{StaticResource GlobeIcon}" />
                             <TextBlock Text="联机" VerticalAlignment="Center" />
+                        </DockPanel>
+                    </RadioButton>
+                    <RadioButton x:Name="NavExperimental" GroupName="nav" Tag="experimental" Checked="Nav_Checked"
+                                 Style="{StaticResource NavButton}" AutomationProperties.Name="实验性功能">
+                        <DockPanel>
+                            <Path Style="{StaticResource NavIcon}" Data="{StaticResource SparkIcon}" />
+                            <TextBlock Text="实验性功能" VerticalAlignment="Center" />
                         </DockPanel>
                     </RadioButton>
                     </StackPanel>
@@ -374,7 +408,8 @@
                             <StackPanel Margin="0,0,4,0">
                                 <Grid x:Name="HomeBanner" MinHeight="205">
                                     <Border Background="{DynamicResource CardBrush}" CornerRadius="19" />
-                                    <Border x:Name="BannerImage" Background="{StaticResource LaunchBackdrop}" CornerRadius="19" />
+                                    <Border x:Name="BannerImage" Background="{StaticResource LaunchBackdrop}" CornerRadius="19"
+                                            IsVisibleChanged="PageBanner_IsVisibleChanged" />
                                     <Border x:Name="PreviousBanner" Opacity="0" IsHitTestVisible="False" CornerRadius="19" />
                                     <Border Background="{DynamicResource HeroShade}" BorderThickness="1" BorderBrush="#21FFFFFF" CornerRadius="19" />
                                     <Border IsHitTestVisible="False" Background="{StaticResource LaunchBottomShade}" CornerRadius="19" />
@@ -476,6 +511,8 @@
                     <ContentControl x:Name="DownloadHost" Visibility="Collapsed" Focusable="False" />
                     <ContentControl x:Name="InstanceHost" Visibility="Collapsed" Focusable="False" />
                     <ContentControl x:Name="AccountHost" Visibility="Collapsed" Focusable="False" />
+                    <ContentControl x:Name="MoreHost" Visibility="Collapsed" Focusable="False" />
+                    <ContentControl x:Name="ExperimentalHost" Visibility="Collapsed" Focusable="False" />
 
                     <DockPanel x:Name="OnlinePage" Visibility="Collapsed">
                         <DockPanel DockPanel.Dock="Top" Margin="0,0,0,8">
@@ -708,7 +745,7 @@
                                             <Path Style="{StaticResource SectionIcon}" Data="{StaticResource SparkIcon}" />
                                             <TextBlock Text="界面主题" Style="{StaticResource SectionTitle}" />
                                         </StackPanel>
-                                        <UniformGrid Rows="1" Margin="0,18,0,20">
+                                        <UniformGrid Columns="2" Margin="0,18,0,20">
                                             <RadioButton x:Name="TwilightOption" Tag="Twilight" GroupName="theme" HorizontalContentAlignment="Stretch"
                                                          Margin="0,0,6,0" Padding="10" Checked="ThemeOption_Checked" AutomationProperties.Name="暮樱深色主题">
                                                 <StackPanel>
@@ -745,8 +782,90 @@
                                                     </StackPanel>
                                                 </StackPanel>
                                             </RadioButton>
+                                            <RadioButton x:Name="TwilightGlassOption" Tag="TwilightGlass" GroupName="theme" HorizontalContentAlignment="Stretch"
+                                                         Margin="0,12,6,0" Padding="10" Checked="ThemeOption_Checked" AutomationProperties.Name="暮樱·液态玻璃">
+                                                <StackPanel>
+                                                    <Grid Height="108">
+                                                        <Border CornerRadius="12" Background="{DynamicResource TwilightGlassPreview}" />
+                                                        <Border CornerRadius="12" BorderBrush="#B2EAD9FF" BorderThickness="1">
+                                                            <Border.Background>
+                                                                <LinearGradientBrush StartPoint="0,0" EndPoint="0.8,1">
+                                                                    <GradientStop Color="#61C3A9F0" Offset="0" />
+                                                                    <GradientStop Color="#21534878" Offset="0.48" />
+                                                                    <GradientStop Color="#56534878" Offset="1" />
+                                                                </LinearGradientBrush>
+                                                            </Border.Background>
+                                                        </Border>
+                                                    </Grid>
+                                                    <StackPanel Orientation="Horizontal" Margin="4,10,0,3">
+                                                        <Path Style="{StaticResource Glyph}" Data="{StaticResource MoonIcon}" Margin="0,0,9,0" />
+                                                        <TextBlock Text="暮樱·液态玻璃" />
+                                                    </StackPanel>
+                                                </StackPanel>
+                                            </RadioButton>
+                                            <RadioButton x:Name="CoastGlassOption" Tag="CoastGlass" GroupName="theme" HorizontalContentAlignment="Stretch"
+                                                         Margin="6,12,0,0" Padding="10" Checked="ThemeOption_Checked" AutomationProperties.Name="晴屿·液态玻璃">
+                                                <StackPanel>
+                                                    <Grid Height="108">
+                                                        <Border CornerRadius="12" Background="{DynamicResource CoastGlassPreview}" />
+                                                        <Border CornerRadius="12" BorderBrush="#D8FFFFFF" BorderThickness="1">
+                                                            <Border.Background>
+                                                                <LinearGradientBrush StartPoint="0,0" EndPoint="0.8,1">
+                                                                    <GradientStop Color="#9EFFFFFF" Offset="0" />
+                                                                    <GradientStop Color="#24F2FFFC" Offset="0.48" />
+                                                                    <GradientStop Color="#68DDF8FF" Offset="1" />
+                                                                </LinearGradientBrush>
+                                                            </Border.Background>
+                                                        </Border>
+                                                    </Grid>
+                                                    <StackPanel Orientation="Horizontal" Margin="4,10,0,3">
+                                                        <Path Style="{StaticResource Glyph}" Data="{StaticResource SunIcon}" Margin="0,0,9,0" />
+                                                        <TextBlock Text="晴屿·液态玻璃" />
+                                                    </StackPanel>
+                                                </StackPanel>
+                                            </RadioButton>
                                         </UniformGrid>
                                         <Border Height="1" Background="{DynamicResource LineBrush}" Margin="0,0,0,20" />
+                                        <TextBlock Text="界面亮度" Style="{StaticResource SectionTitle}" />
+                                        <DockPanel Margin="0,10,0,16">
+                                            <TextBlock x:Name="InterfaceBrightnessValue" DockPanel.Dock="Right" Width="52" TextAlignment="Right"
+                                                       VerticalAlignment="Center" Style="{StaticResource Label}" />
+                                            <Slider x:Name="InterfaceBrightnessSlider" Minimum="0" Maximum="100" SmallChange="1" LargeChange="10"
+                                                    IsSnapToTickEnabled="True" TickFrequency="1" ValueChanged="InterfaceBrightness_Changed"
+                                                    AutomationProperties.Name="界面亮度" />
+                                        </DockPanel>
+                                        <TextBlock Text="0% 切换到深色，100% 切换到浅色" Style="{StaticResource Caption}" Margin="0,-8,0,16" />
+                                        <TextBlock Text="窗口背景" Style="{StaticResource SectionTitle}" />
+                                        <TextBlock x:Name="BackdropFileName" Style="{StaticResource Caption}" Margin="0,8,0,10"
+                                                   TextTrimming="CharacterEllipsis" />
+                                        <WrapPanel Margin="0,0,0,6">
+                                            <Button Content="选择图片…" Click="ChooseBackdropImage_Click" Margin="0,0,8,6" />
+                                            <Button Content="选择视频…" Click="ChooseBackdropVideo_Click" Margin="0,0,8,6" />
+                                            <Button x:Name="ResetBackdropButton" Content="恢复默认" Click="ResetBackdrop_Click" Margin="0,0,0,6" />
+                                        </WrapPanel>
+                                        <TextBlock Text="主页横幅" Style="{StaticResource SectionTitle}" Margin="0,12,0,0" />
+                                        <TextBlock x:Name="HomeBannerFileName" Style="{StaticResource Caption}" Margin="0,8,0,10"
+                                                   TextTrimming="CharacterEllipsis" />
+                                        <WrapPanel Margin="0,0,0,6">
+                                            <Button Content="选择图片…" AutomationProperties.Name="选择主页横幅图片"
+                                                    Click="ChoosePageBanner_Click" Margin="0,0,8,6" />
+                                            <Button Content="选择视频…" AutomationProperties.Name="选择主页横幅视频"
+                                                    Click="ChoosePageBannerVideo_Click" Margin="0,0,8,6" />
+                                            <Button x:Name="ResetHomeBannerButton" Content="恢复默认" AutomationProperties.Name="恢复默认主页横幅"
+                                                    Click="ResetPageBanner_Click" Margin="0,0,0,6" />
+                                        </WrapPanel>
+                                        <TextBlock Text="关于页横幅" Style="{StaticResource SectionTitle}" Margin="0,12,0,0" />
+                                        <TextBlock x:Name="AboutBannerFileName" Style="{StaticResource Caption}" Margin="0,8,0,10"
+                                                   TextTrimming="CharacterEllipsis" />
+                                        <WrapPanel Margin="0,0,0,6">
+                                            <Button Content="选择图片…" AutomationProperties.Name="选择关于页横幅图片" Tag="about"
+                                                    Click="ChoosePageBanner_Click" Margin="0,0,8,6" />
+                                            <Button Content="选择视频…" AutomationProperties.Name="选择关于页横幅视频" Tag="about"
+                                                    Click="ChoosePageBannerVideo_Click" Margin="0,0,8,6" />
+                                            <Button x:Name="ResetAboutBannerButton" Content="恢复默认" AutomationProperties.Name="恢复默认关于页横幅"
+                                                    Tag="about" Click="ResetPageBanner_Click" Margin="0,0,0,6" />
+                                        </WrapPanel>
+                                        <Border Height="1" Background="{DynamicResource LineBrush}" Margin="0,10,0,18" />
                                         <CheckBox x:Name="ReduceMotionBox" Content="减少动画" Checked="Motion_Changed" Unchecked="Motion_Changed" />
                                         <CheckBox x:Name="PageTransitionsBox" Content="页面切换动画" Margin="0,12,0,0"
                                                   Checked="Appearance_Changed" Unchecked="Appearance_Changed" />
@@ -760,7 +879,7 @@
                                         </DockPanel>
                                         <CheckBox x:Name="SmoothScrollBox" Content="平滑滚动" Margin="0,12,0,0"
                                                   Checked="Appearance_Changed" Unchecked="Appearance_Changed" />
-                                        <CheckBox x:Name="BannerArtworkBox" Content="显示主页横幅插画" Margin="0,12,0,0"
+                                        <CheckBox x:Name="BannerArtworkBox" Content="显示主页横幅媒体" Margin="0,12,0,0"
                                                   Checked="Appearance_Changed" Unchecked="Appearance_Changed" />
                                         <TextBlock Style="{StaticResource Label}" Margin="27,6,0,0" Text="关闭页面过渡、悬停渐变和滚轮缓动。系统关闭动画时会自动生效。" />
                                     </StackPanel>
@@ -769,11 +888,12 @@
                         </ScrollViewer>
                     </DockPanel>
 
-                    <ScrollViewer x:Name="AboutPage" Visibility="Collapsed" VerticalScrollBarVisibility="Auto"
+                    <ScrollViewer x:Name="AboutPage" VerticalScrollBarVisibility="Auto"
                                   HorizontalScrollBarVisibility="Disabled">
                         <StackPanel>
                             <Grid MinHeight="160" Margin="0,0,0,16">
-                                <Border CornerRadius="18" Background="{DynamicResource PanoramaBrush}" />
+                                <Border x:Name="AboutBannerImage" CornerRadius="18" Background="{DynamicResource PanoramaBrush}"
+                                        IsVisibleChanged="PageBanner_IsVisibleChanged" />
                                 <Border CornerRadius="18" Background="{DynamicResource HeroShade}" />
                                 <DockPanel Margin="24" VerticalAlignment="Center">
                                     <Control DockPanel.Dock="Left" Width="50" Height="48" Margin="0,0,16,0"
@@ -812,6 +932,17 @@
                             </Border>
                         </StackPanel>
                     </ScrollViewer>
+                    <StackPanel x:Name="ExperimentalPreferences" Visibility="Collapsed">
+                        <CheckBox x:Name="GuestModeBox" Content="访客模式（本次会话）" Margin="0,0,0,14"
+                                  Checked="GuestMode_Changed" Unchecked="GuestMode_Changed" />
+                        <TextBlock Text="主题切换方式" Style="{StaticResource Label}" />
+                        <ComboBox x:Name="ThemeModeBox" Margin="0,6,0,0"
+                                  AutomationProperties.Name="主题切换方式" SelectionChanged="ThemeMode_Changed">
+                            <ComboBoxItem Content="手动切换" />
+                            <ComboBoxItem Content="跟随 Windows" />
+                            <ComboBoxItem Content="按时间切换（08:00 浅色，19:00 深色）" />
+                        </ComboBox>
+                    </StackPanel>
                 </Grid>
 
                 <DockPanel Grid.Row="2" Margin="28,0">
@@ -820,6 +951,8 @@
                     <TextBlock x:Name="StatusText" Style="{StaticResource Caption}" Text="就绪" FontSize="12" />
                 </DockPanel>
             </Grid>
+            <Border x:Name="InterfaceBrightnessLayer" Grid.ColumnSpan="2" Panel.ZIndex="1000"
+                    IsHitTestVisible="False" Opacity="0" />
         </Grid>
     </Border>
 </Window>

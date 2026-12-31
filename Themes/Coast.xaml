@@ -5,6 +5,7 @@
     <SolidColorBrush x:Key="CardBrush" Color="#FFFFFF" />
     <SolidColorBrush x:Key="PopupBrush" Color="#FFFFFF" />
     <SolidColorBrush x:Key="LineBrush" Color="#DCE8EB" />
+    <SolidColorBrush x:Key="CardLineBrush" Color="#DCE8EB" />
     <SolidColorBrush x:Key="InputBrush" Color="#F5F9FA" />
     <SolidColorBrush x:Key="InputLineBrush" Color="#CCDDE1" />
     <SolidColorBrush x:Key="ControlBrush" Color="#EAF2F3" />

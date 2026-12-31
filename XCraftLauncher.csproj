@@ -16,7 +16,7 @@
     <AutoGenerateBindingRedirects>true</AutoGenerateBindingRedirects>
     <LangVersion>latest</LangVersion>
     <Deterministic>true</Deterministic>
-    <ProductVersion>1.0.1</ProductVersion>
+    <ProductVersion>1.1.0</ProductVersion>
     <AssemblyTitle>X Craft Launcher</AssemblyTitle>
     <Product>X Craft Launcher</Product>
     <Company>XCraft</Company>
@@ -80,6 +80,9 @@
     <EmbeddedResource Include="data\zh-names.json">
       <LogicalName>XCraft.Data.zh-names.json</LogicalName>
     </EmbeddedResource>
+    <EmbeddedResource Include="data\help.json">
+      <LogicalName>XCraft.Data.help.json</LogicalName>
+    </EmbeddedResource>
     <Content Include="data\zh-names.json">
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
     </Content>
@@ -140,8 +143,23 @@
     <Page Include="Themes\Artwork.xaml" />
     <Page Include="Themes\Controls.xaml" />
     <Compile Include="Themes\Motion.cs" />
+    <Compile Include="Themes\LiquidGlass.cs" />
+    <Resource Include="Themes\LiquidBackdrop.ps" />
+    <None Include="Themes\LiquidBackdrop.hlsl" />
     <Compile Include="Themes\SearchThumbnail.cs" />
     <Compile Include="Views\UiProgress.cs" />
+    <Compile Include="Views\AdditionalFeaturesView.cs" />
+    <Compile Include="Views\ExperimentalPages.cs" />
+    <Compile Include="Core\HelpLibrary.cs" />
+    <Compile Include="Core\NbtDocument.cs" />
+    <Compile Include="Core\WorldHeightmap.cs" />
+    <Compile Include="Core\LauncherPlugins.cs" />
+    <Compile Include="Core\PluginAppContainer.cs" />
+    <Compile Include="Core\ExecutablePlugin.cs" />
+    <Compile Include="Core\BedrockLibrary.cs" />
+    <Compile Include="Core\BedrockHistoricalCatalog.cs" />
+    <Compile Include="Core\WorkbenchDocument.cs" />
+    <Compile Include="Core\WorldBackup.cs" />
     <Page Include="MainWindow.xaml">
       <Generator>MSBuild:Compile</Generator>
       <SubType>Designer</SubType>
@@ -199,6 +217,9 @@
     <Compile Include="MainWindow.xaml.cs">
       <DependentUpon>MainWindow.xaml</DependentUpon>
       <SubType>Code</SubType>
+    </Compile>
+    <Compile Include="MainWindow.Appearance.cs">
+      <DependentUpon>MainWindow.xaml</DependentUpon>
     </Compile>
     <Compile Include="Core\Account.cs" />
     <Compile Include="Core\AccountAvatarLoader.cs" />

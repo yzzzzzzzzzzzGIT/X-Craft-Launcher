@@ -73,12 +73,16 @@
         <Setter Property="Width" Value="18" />
         <Setter Property="Height" Value="18" />
     </Style>
+    <CornerRadius x:Key="CardCornerRadius">16</CornerRadius>
+    <CornerRadius x:Key="ButtonCornerRadius">10</CornerRadius>
+    <SolidColorBrush x:Key="ButtonSheen" Color="Transparent" />
+
     <Style x:Key="Card" TargetType="Border">
-        <Setter Property="CornerRadius" Value="16" />
+        <Setter Property="CornerRadius" Value="{DynamicResource CardCornerRadius}" />
         <Setter Property="Padding" Value="20" />
         <Setter Property="Background" Value="{DynamicResource CardBrush}" />
         <Setter Property="BorderThickness" Value="1" />
-        <Setter Property="BorderBrush" Value="{DynamicResource LineBrush}" />
+        <Setter Property="BorderBrush" Value="{DynamicResource CardLineBrush}" />
     </Style>
     <Style x:Key="Pill" TargetType="Border">
         <Setter Property="Background" Value="{DynamicResource AccentTintBrush}" />
@@ -113,8 +117,9 @@
                 <ControlTemplate TargetType="Button">
                     <Grid>
                         <Border Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}"
-                                BorderThickness="{TemplateBinding BorderThickness}" CornerRadius="10" />
-                        <Border x:Name="Hover" Background="{DynamicResource HoverBrush}" CornerRadius="10" Opacity="0" />
+                                BorderThickness="{TemplateBinding BorderThickness}" CornerRadius="{DynamicResource ButtonCornerRadius}" />
+                        <Border IsHitTestVisible="False" Background="{DynamicResource ButtonSheen}" CornerRadius="{DynamicResource ButtonCornerRadius}" />
+                        <Border x:Name="Hover" Background="{DynamicResource HoverBrush}" CornerRadius="{DynamicResource ButtonCornerRadius}" Opacity="0" />
                         <ContentPresenter x:Name="Presenter" Margin="{TemplateBinding Padding}"
                                           HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}"
                                           VerticalAlignment="{TemplateBinding VerticalContentAlignment}" />

@@ -38,6 +38,8 @@ namespace XCraft.Views
         public Action<string, bool> Report { get; set; }
         public Action OnInstalled { get; set; }
         public Action OnJavaChanged { get; set; }
+        internal Func<List<ResourceFavorite>> FavoritesProvider { get; set; }
+        internal Action SaveFavorites { get; set; }
 
         private List<OptiFineVersion> _optiFineVersions;
         private OptiFineVersion _selectedOptiFine;
@@ -68,11 +70,12 @@ namespace XCraft.Views
         private int _loaderGeneration;
         private int _worldGeneration;
         private string _preferredDataWorld;
+        private int _sourceBeforeWorld;
 
         private static readonly Dictionary<string, string> Names = new Dictionary<string, string>
         {
             { "vanilla", "游戏本体" }, { "modpack", "整合包" }, { "mod", "模组" },
-            { "resourcepack", "资源包" }, { "shader", "光影" }, { "datapack", "数据包" }
+            { "resourcepack", "资源包" }, { "shader", "光影" }, { "datapack", "数据包" }, { "world", "地图" }
         };
 
         public DownloadView()
@@ -114,6 +117,16 @@ namespace XCraft.Views
         }
 
         /// <summary>安装目标默认跟随当前游戏目录。</summary>
+        internal void HideMapCategory() =>
+            CategoryList.Items.Remove(CategoryList.Items.OfType<ListBoxItem>().Single(item => Equals(item.Tag, "world")));
+
+        internal void UseMapCategory()
+        {
+            CategoryBar.Visibility = Visibility.Collapsed;
+            SelectCategory("world");
+            FillTargetDirs();
+        }
+
         public void FillTargetDirs()
         {
             var dirs = GameDirsProvider?.Invoke();
@@ -452,6 +465,12 @@ namespace XCraft.Views
                 DetailDownloadButton.IsEnabled = !_busy && targetReady && DetailVersionBox.SelectedItem != null;
             if (ProjectPageButton != null)
                 ProjectPageButton.IsEnabled = _detail != null || _cfDetail != null;
+            if (FavoriteButton != null)
+            {
+                string url = DetailProjectUrl();
+                FavoriteButton.IsEnabled = url != null && FavoritesProvider != null;
+                FavoriteButton.Content = FavoritesProvider?.Invoke().Any(item => item.Url == url) == true ? "取消收藏" : "收藏";
+            }
         }
 
         // ---------------------------------------------------------------- 分类
@@ -459,7 +478,19 @@ namespace XCraft.Views
         private void CategoryList_SelectionChanged(object sender, SelectionChangedEventArgs e)
         {
             if (CategoryList == null || VanillaPanel == null || ActionButton == null) return;
+            bool wasWorld = _category == "world";
             _category = (CategoryList.SelectedItem as ListBoxItem)?.Tag as string ?? "vanilla";
+            if (_category == "world" && !wasWorld)
+            {
+                _sourceBeforeWorld = SourceBox.SelectedIndex;
+                SourceBox.SelectedIndex = 1;
+                SourceBox.IsEnabled = false;
+            }
+            else if (wasWorld && _category != "world")
+            {
+                SourceBox.IsEnabled = true;
+                SourceBox.SelectedIndex = _sourceBeforeWorld;
+            }
             bool vanilla = _category == "vanilla";
             VanillaPanel.Visibility = vanilla ? Visibility.Visible : Visibility.Collapsed;
             ResourcePanel.Visibility = IsResourceCategory ? Visibility.Visible : Visibility.Collapsed;
@@ -511,6 +542,7 @@ namespace XCraft.Views
 
             ResourceTitle.Text = "查找" + name;
             ResourceDescription.Text = _category == "modpack" ? "可直接搜索整合包，或导入本地 .mrpack 和 .zip 文件。"
+                : _category == "world" ? "从 CurseForge 下载 Java 版地图到所选实例的存档目录。"
                 : "点击项目，在右侧选择安装目标和资源版本。";
             SearchPrompt.Text = "正在搜索 " + source + "…";
             UpdateTargetHint();
@@ -605,6 +637,8 @@ namespace XCraft.Views
         {
             if (instance == null) return null;
             bool isolation = IsolationProvider?.Invoke(instance) ?? false;
+            if (_category == "world")
+                return Path.Combine(InstanceExporter.InstanceDir(instance.Root, instance.Id, isolation), "saves");
             if (_category != "datapack") return ModInstaller.TargetDir(instance.Root, _category, isolation, instance.Id);
             return InstanceResources.DirectoryFor(InstanceExporter.InstanceDir(instance.Root, instance.Id, isolation),
                 _category, DataWorldBox.SelectedItem as InstanceResources.Entry);
@@ -937,6 +971,31 @@ namespace XCraft.Views
             var version = DetailVersionBox.SelectedItem as ModVersion;
             if (cfFile == null && version == null) return;
             string title = cf?.DisplayName ?? _detail?.Title ?? "资源";
+            if (category == "world")
+            {
+                if (cf == null || cfFile == null) return;
+                RunTask("安装地图 " + title, async token =>
+                {
+                    string folder = Path.Combine(Path.GetTempPath(), "xcl-world-download-" + Guid.NewGuid().ToString("N"));
+                    string archive = null;
+                    try
+                    {
+                        archive = await CurseForge.DownloadFileAsync(key, cf.Id, cfFile.Id, cfFile.FileName, folder,
+                            (p, t) => Progress(p * .9, t), token).ConfigureAwait(false);
+                        string name = ModpackInstaller.SanitizeName(Path.GetFileNameWithoutExtension(cfFile.FileName)) ?? "地图";
+                        WorldBackup.Import(archive, targetDir, name, token);
+                        Report?.Invoke("地图已安装到 " + Path.Combine(targetDir, name), false);
+                    }
+                    finally
+                    {
+                        TryDeleteDownloadedPack(archive);
+                        try { if (Directory.Exists(folder)) Directory.Delete(folder); }
+                        catch (IOException) { }
+                        catch (UnauthorizedAccessException) { }
+                    }
+                }, false);
+                return;
+            }
             if (!pack && cf == null)
             {
                 var file = ModInstaller.FromVersion(version, title, targetDir);
@@ -980,17 +1039,35 @@ namespace XCraft.Views
             }, pack);
         }
 
-        private void DetailOpenPage_Click(object sender, RoutedEventArgs e)
+        private string DetailProjectUrl()
         {
             var detail = _detail;
-            string url = null;
             if (detail != null)
-                url = "https://modrinth.com/" + (detail.ProjectType ?? "mod") + "/" +
-                      (string.IsNullOrEmpty(detail.Slug) ? detail.Id : detail.Slug);
+                return "https://modrinth.com/" + Uri.EscapeDataString(detail.ProjectType ?? "mod") + "/" +
+                    Uri.EscapeDataString(string.IsNullOrEmpty(detail.Slug) ? detail.Id ?? "" : detail.Slug);
             if (_cfDetail != null)
-                url = "https://www.curseforge.com/minecraft/" + (_category == "mod" ? "mc-mods"
+                return "https://www.curseforge.com/minecraft/" + (_category == "mod" ? "mc-mods"
                     : _category == "modpack" ? "modpacks" : _category == "resourcepack" ? "texture-packs"
-                    : _category == "shader" ? "shaders" : "data-packs") + "/" + Uri.EscapeDataString(_cfDetail.Slug ?? "");
+                    : _category == "shader" ? "shaders" : _category == "world" ? "worlds" : "data-packs") +
+                    "/" + Uri.EscapeDataString(_cfDetail.Slug ?? "");
+            return null;
+        }
+
+        private void ToggleFavorite_Click(object sender, RoutedEventArgs e)
+        {
+            string url = DetailProjectUrl();
+            var favorites = FavoritesProvider?.Invoke();
+            if (url == null || favorites == null) return;
+            bool added = favorites.RemoveAll(item => item.Url == url) == 0;
+            if (added) favorites.Add(new ResourceFavorite { Url = url, Title = DetailTitle.Text });
+            SaveFavorites?.Invoke();
+            UpdateActionState();
+            Report?.Invoke(added ? "已收藏，可在「实验性功能 → 收藏」查看。" : "已取消收藏。", false);
+        }
+
+        private void DetailOpenPage_Click(object sender, RoutedEventArgs e)
+        {
+            string url = DetailProjectUrl();
             if (string.IsNullOrEmpty(url))
             {
                 Report?.Invoke("还没有选中项目。", true);

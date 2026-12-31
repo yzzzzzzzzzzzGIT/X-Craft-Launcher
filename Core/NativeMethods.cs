@@ -34,7 +34,7 @@ namespace XCraft.Core
         [DllImport("user32.dll", SetLastError = true)]
         public static extern int SetWindowLong(IntPtr hWnd, int nIndex, int dwNewLong);
 
-        internal static SafeFileHandle CreateKillOnCloseJob()
+        internal static SafeFileHandle CreateKillOnCloseJob(bool singleProcess = false)
         {
             const int extendedLimitInformation = 9;
             const uint killOnJobClose = 0x2000;
@@ -47,6 +47,11 @@ namespace XCraft.Core
             }
             var limits = new JobExtendedLimits();
             limits.BasicLimits.LimitFlags = killOnJobClose;
+            if (singleProcess)
+            {
+                limits.BasicLimits.LimitFlags |= 0x8;
+                limits.BasicLimits.ActiveProcessLimit = 1;
+            }
             if (SetInformationJobObject(job, extendedLimitInformation, ref limits, Marshal.SizeOf<JobExtendedLimits>()))
                 return job;
 

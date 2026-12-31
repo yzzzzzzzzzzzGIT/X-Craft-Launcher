@@ -7,6 +7,12 @@ using System.Text;
 
 namespace XCraft.Core
 {
+    public sealed class ResourceFavorite
+    {
+        public string Title { get; set; }
+        public string Url { get; set; }
+    }
+
     public sealed class ResourcePage<T>
     {
         public readonly List<T> Items = new List<T>();

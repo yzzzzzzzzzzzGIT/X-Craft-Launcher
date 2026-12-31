@@ -86,6 +86,7 @@ namespace XCraft.Core
             {
                 case "mod": return 6;
                 case "resourcepack": return 12;
+                case "world": return 17;
                 case "modpack": return 4471;
                 case "shader": return 6552;
                 case "datapack": return 6945;
@@ -241,6 +242,7 @@ namespace XCraft.Core
             public string Slug { get; set; }
             public string IconUrl { get; set; }
             public string Summary { get; set; }
+            public string WebsiteUrl { get; set; }
             public string Author { get; set; }
             public long Downloads { get; set; }
             public string DisplayName => ZhNames.DisplayName(Slug, Name);
@@ -259,6 +261,17 @@ namespace XCraft.Core
                 .GetAwaiter().GetResult().Items;
 
         private const int SearchLimit = 10000;
+
+        internal static async Task<ResourcePage<CfProject>> SearchBedrockAsync(string key, string query, int offset,
+            CancellationToken cancellation)
+        {
+            if (!CanAccess(key)) throw new InvalidOperationException("CurseForge 默认服务暂不可用。");
+            const int bedrockGameId = 78022;
+            int size = Math.Min(24, SearchLimit - offset);
+            var url = "/mods/search?gameId=" + bedrockGameId + "&sortField=6&sortOrder=desc&pageSize=" + size +
+                "&index=" + offset + "&searchFilter=" + Uri.EscapeDataString(query ?? "");
+            return ParseSearchPage(await ApiTextAsync(url, key, cancellation).ConfigureAwait(false), offset, size);
+        }
 
         public static async Task<ResourcePage<CfProject>> SearchPageAsync(string apiKey, string query, string projectType,
             string gameVersion, string loader, int offset, int limit, CancellationToken token)
@@ -304,6 +317,7 @@ namespace XCraft.Core
                     Slug = Json.GetStr(item, "slug"),
                     IconUrl = Json.GetStr(item, "logo.thumbnailUrl") ?? Json.GetStr(item, "logo.url"),
                     Summary = Json.GetStr(item, "summary"),
+                    WebsiteUrl = Json.GetStr(item, "links.websiteUrl"),
                     Author = Json.GetStr(item, "authors.0.name") ?? Json.GetStr(item, "author"),
                     Downloads = Json.Long(Json.Get(item, "downloadCount"))
                 });

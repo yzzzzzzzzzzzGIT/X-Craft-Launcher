@@ -36,7 +36,7 @@
             <RowDefinition Height="Auto" />
         </Grid.RowDefinitions>
 
-        <Border Style="{StaticResource SegmentBar}" Background="{DynamicResource CardBrush}">
+        <Border x:Name="CategoryBar" Style="{StaticResource SegmentBar}" Background="{DynamicResource CardBrush}">
             <ListBox x:Name="CategoryList" SelectedIndex="0" SelectionChanged="CategoryList_SelectionChanged"
                      ScrollViewer.VerticalScrollBarVisibility="Disabled" AutomationProperties.Name="下载分类">
                 <ListBox.ItemsPanel>
@@ -92,6 +92,12 @@
                     <StackPanel Orientation="Horizontal">
                         <Path Style="{StaticResource Glyph}" Data="{StaticResource TerminalIcon}" Width="15" Height="15" Margin="0,0,8,0" />
                         <TextBlock Text="数据包" VerticalAlignment="Center" />
+                    </StackPanel>
+                </ListBoxItem>
+                <ListBoxItem Tag="world" AutomationProperties.Name="地图">
+                    <StackPanel Orientation="Horizontal">
+                        <Path Style="{StaticResource Glyph}" Data="{StaticResource GlobeIcon}" Width="15" Height="15" Margin="0,0,8,0" />
+                        <TextBlock Text="地图" VerticalAlignment="Center" />
                     </StackPanel>
                 </ListBoxItem>
                 <ListBoxItem Tag="java" AutomationProperties.Name="Java 下载">
@@ -297,6 +303,7 @@
                                 <Button x:Name="DetailDownloadButton" Style="{StaticResource AccentButton}" Content="下载此版本" FontSize="13" Padding="12,6"
                                         Click="DetailDownload_Click" />
                                 <Button x:Name="ProjectPageButton" Content="项目页" Margin="8,0,0,0" Padding="12,6" Click="DetailOpenPage_Click" />
+                                <Button x:Name="FavoriteButton" Content="收藏" Margin="8,0,0,0" Padding="10,6" Click="ToggleFavorite_Click" />
                             </StackPanel>
                             <ScrollViewer x:Name="DetailScroll" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
                                 <StackPanel Margin="0,0,5,0">

@@ -64,6 +64,8 @@ namespace XCraft.Core
                 TestSourceFilter();
                 TestZhNames();
                 TestAppLog(root);
+                TestWorldBackup(root);
+                TestExperimentalTools(root);
             }
             catch (Exception ex)
             {
@@ -81,6 +83,184 @@ namespace XCraft.Core
         }
 
         // ------------------------------------------------------------ 用例
+
+        private static void TestExperimentalTools(string root)
+        {
+            string dir = Path.Combine(root, "experimental");
+            Directory.CreateDirectory(dir);
+            var topics = HelpLibrary.Read();
+            Ok("教程内置于程序并按难度排列", topics.Count >= 12 && topics.Select(topic => topic.Level).Distinct()
+                .SequenceEqual(Enumerable.Range(0, HelpLibrary.Levels.Length)) &&
+                topics.All(topic => topic.Steps.Count >= 2), topics.Count + " 篇");
+
+            string plugin = Path.Combine(dir, "plugin.json");
+            File.WriteAllText(plugin, "{\"ApiVersion\":1,\"Id\":\"test.example\",\"Name\":\"示例\",\"Version\":\"1.0\",\"Operations\":[\"launcher.info\"]}");
+            var declared = LauncherPlugins.Read(plugin);
+            string api = LauncherPlugins.Invoke(declared.Operations.Single(), new Config(), null);
+            Ok("声明式插件清单与 API 响应", declared.Id == "test.example" && api.Contains("X Craft Launcher"), declared.Name);
+            File.WriteAllText(plugin, File.ReadAllText(plugin).Replace("launcher.info", "unknown"));
+            bool rejected = false;
+            try { LauncherPlugins.Read(plugin); } catch (InvalidDataException) { rejected = true; }
+            Ok("插件拒绝未注册方法", rejected, "unknown");
+            string nativePackage = Path.Combine(dir, "native.xclplugin");
+            MakeZip(nativePackage, new Dictionary<string, string>
+            {
+                ["plugin.json"] = "{\"id\":\"test.native\",\"entry\":\"sample.exe\"," +
+                    "\"permissions\":[\"instances.read\",\"launch.modify\"]}",
+                ["sample.exe"] = "manifest fixture"
+            });
+            var native = ExecutablePlugin.Inspect(nativePackage);
+            Ok("EXE 插件只批准受支持的读取权限", native.Entry == "sample.exe" &&
+                native.SupportedPermissions.SequenceEqual(new[] { "instances.read" }), native.Id);
+            string dllPackage = Path.Combine(dir, "reference.xclplugin");
+            MakeZip(dllPackage, new Dictionary<string, string>
+            {
+                ["plugin.json"] = "{\"id\":\"test.reference\",\"entry\":\"plugin.dll\",\"version\":\"1.0.0\",\"permissions\":[\"instances.read\"]}",
+                ["plugin.dll"] = "manifest fixture"
+            });
+            var workerPlugin = ExecutablePlugin.Inspect(dllPackage);
+            Ok("参考版 DLL 插件识别入口和授权", workerPlugin.IsDll &&
+                workerPlugin.SupportedPermissions.SequenceEqual(new[] { "instances.read" }), workerPlugin.Id);
+
+            string package = Path.Combine(dir, "preview.msix");
+            MakeZip(package, new Dictionary<string, string>
+            {
+                ["AppxManifest.xml"] = "<Package xmlns=\"urn:test\"><Identity Name=\"Microsoft.MinecraftWindowsBeta\" " +
+                    "Version=\"1.0.0.0\" ProcessorArchitecture=\"x64\" /></Package>"
+            });
+            var installer = BedrockLibrary.ReadInstaller(package);
+            Ok("基岩版安装包识别渠道和版本", installer.Label == "Preview · 1.0.0.0 · x64", installer.Label);
+            var installed = BedrockLibrary.ParsePackages("[{\"Family\":\"Microsoft.MinecraftUWP_test\",\"Application\":\"App\",\"Version\":\"1.0\"}]");
+            Ok("基岩版注册信息解析", installed.Count == 1 && installed[0].Channel == "正式版", installed.Single().Label);
+            var history = BedrockLibrary.ParseHistory("{\"articles\":[" +
+                "{\"title\":\"Bedrock Edition 26.1\",\"html_url\":\"https://feedback.minecraft.net/hc/en-us/articles/123\"}," +
+                "{\"title\":\"Minecraft Java\",\"html_url\":\"https://feedback.minecraft.net/hc/en-us/articles/789\"}," +
+                "{\"title\":\"Bedrock Edition 26.2\",\"html_url\":\"https://example.invalid/item\"}]," +
+                "\"next_page\":\"next\"}", false, 2);
+            Ok("基岩版历史过滤 Java 和非官方链接", history.Items.Count == 1 && history.NextOffset == 3, history.Items.Single().Title);
+            Ok("安装包限定到商店分发 HTTPS 域", BedrockLibrary.IsStoreDownload(new Uri("https://tlu.dl.delivery.mp.microsoft.com/path")) &&
+                !BedrockLibrary.IsStoreDownload(new Uri("https://delivery.mp.microsoft.com.example.invalid/path")) &&
+                !BedrockLibrary.IsStoreDownload(new Uri("http://tlu.dl.delivery.mp.microsoft.com/path")), "Store CDN");
+            var historical = BedrockHistoricalCatalog.ParseCatalog("[[\"1.16.0.2\",\"8ecef46e-e8be-473c-bfe3-db35ef3c173d\",0]," +
+                "[\"1.20.30.22\",\"add1c794-7d42-4c02-b3eb-b7d3a9f5bfd9\",2],[\"broken\",\"bad\",0]]");
+            Ok("基岩版历史目录按版本排序并验证标识", historical.Count == 2 && historical[0].Channel == 2 &&
+                historical[1].Name == "1.16.0.2", historical[0].Label);
+            var releaseRecord = BedrockHistoricalCatalog.ParseFileInfo("{\"binaries\":{\"arch\":{\"x64\":{\"appx\":{" +
+                "\"file_name\":\"Microsoft.MinecraftUWP_1.16.2.0_x64__8wekyb3d8bbwe.Appx\",\"file_size\":299815320," +
+                "\"file_hash\":\"" + new string('a', 64) + "\",\"revision\":1}}}}}", "x64");
+            Ok("历史目录定位签名包版本和架构", releaseRecord.Entry.Size == 299815320 &&
+                releaseRecord.Entry.PackageVersion.ToString() == "1.16.2.0", releaseRecord.Entry.Architecture);
+            var historicalUrls = BedrockHistoricalCatalog.ReadFileLocations("<Package><FileLocation><Url>http://tlu.dl.delivery.mp.microsoft.com/one</Url>" +
+                "<FileDigest>legacy-file</FileDigest></FileLocation><FileLocation><Url>https://example.invalid/two</Url>" +
+                "<FileDigest>untrusted</FileDigest></FileLocation></Package>");
+            Ok("旧版公开分发只接受 Microsoft 对应域名", historicalUrls.Count == 1 &&
+                BedrockLibrary.IsHistoricalDelivery(historicalUrls[0].Url), historicalUrls[0].Url.Host);
+
+            string workspaceFile = Path.Combine(dir, "options.txt");
+            File.WriteAllText(workspaceFile, "a=1\r\nb=2\r\n", new UTF8Encoding(true));
+            var workbench = new WorkbenchDocument(workspaceFile);
+            bool showsDiff = WorkbenchDocument.Diff(workbench.Text, "a=1\nb=3\n").Contains("- b=2");
+            workbench.Apply("a=1\nb=3\n");
+            bool applied = File.ReadAllText(workspaceFile) == "a=1\r\nb=3\r\n" && File.Exists(workbench.BackupPath);
+            workbench.Undo();
+            Ok("AI 工作台差异、备份和撤销", showsDiff && applied && File.ReadAllText(workspaceFile) == "a=1\r\nb=2\r\n" &&
+                File.ReadAllBytes(workspaceFile)[0] == 0xef, "保留 UTF-8 BOM 与 CRLF");
+            File.WriteAllText(workspaceFile, "external");
+            rejected = false;
+            try { workbench.Apply("proposal"); } catch (IOException) { rejected = true; }
+            Ok("AI 工作台拒绝覆盖外部更新", rejected && File.ReadAllText(workspaceFile) == "external", "external");
+            string secondFile = Path.Combine(dir, "pack.mcmeta");
+            File.WriteAllText(secondFile, "original");
+            var project = new WorkbenchProject(new[] { workspaceFile, secondFile });
+            var drafts = project.ParseDraft("{\"plan\":[\"同步配置\"],\"files\":[" +
+                "{\"id\":1,\"text\":\"first\"},{\"id\":2,\"text\":\"second\"}]}", out var steps);
+            string savedTask = Path.Combine(dir, "task.xcltask");
+            File.WriteAllText(savedTask, Json.Ser.Serialize(new WorkbenchSavedTask
+            {
+                Task = "同步配置", Plan = steps.Single(),
+                Files = drafts.Select(item => new WorkbenchSavedFile
+                {
+                    Path = item.Key.Path, Original = item.Key.Text, Draft = item.Value, Include = true
+                }).ToList()
+            }));
+            var resumed = WorkbenchSavedTask.Load(savedTask);
+            Ok("AI 项目任务保存所选文件和草稿", resumed.Files.Count == 2 &&
+                resumed.Files.All(file => file.Include) && resumed.Files.Any(file => file.Path == secondFile && file.Draft == "second"), resumed.Task);
+            project.Apply(drafts);
+            bool batchApplied = File.ReadAllText(workspaceFile) == "first" && File.ReadAllText(secondFile) == "second";
+            project.Undo();
+            Ok("AI 项目任务跨文件应用并撤销", batchApplied && steps.SequenceEqual(new[] { "同步配置" }) &&
+                File.ReadAllText(workspaceFile) == "external" && File.ReadAllText(secondFile) == "original", "两份本地文本");
+            rejected = false;
+            try { project.ParseDraft("{\"files\":[{\"id\":3,\"text\":\"injected\"}]}", out _); }
+            catch (InvalidDataException) { rejected = true; }
+            Ok("AI 项目任务拒绝越过用户选择的文件", rejected, "未知文件 ID");
+
+            var name = new NbtTag { Name = "LevelName", Type = NbtType.String, Value = "测试\0🌎" };
+            var rootTag = new NbtTag { Type = NbtType.Compound, Name = "", Value = new List<NbtTag> { name } };
+            string level = Path.Combine(dir, "level.dat");
+            using (var stream = new GZipStream(File.Create(level), CompressionMode.Compress)) NbtDocument.WriteTree(stream, rootTag);
+            var nbt = new NbtDocument(level);
+            bool original = Equals(nbt.Root.Child("LevelName").Value, name.Value);
+            nbt.Root.Child("LevelName").Edit("已修改");
+            string savedBackup = nbt.SaveCopy(level);
+            Ok("Java NBT 修改、原编码与备份", original && Equals(new NbtDocument(level).Root.Child("LevelName").Value, "已修改") &&
+                Equals(new NbtDocument(savedBackup).Root.Child("LevelName").Value, name.Value), "gzip 与 Java modified UTF-8");
+
+            var packed = new long[37];
+            packed[0] = 129;
+            var worldSurface = new NbtTag { Name = "WORLD_SURFACE", Type = NbtType.Longs, Value = packed };
+            var heightmaps = new NbtTag { Name = "Heightmaps", Type = NbtType.Compound, Value = new List<NbtTag> { worldSurface } };
+            var version = new NbtTag { Name = "DataVersion", Type = NbtType.Int, Value = 3465 };
+            var chunk = new NbtTag { Name = "", Type = NbtType.Compound, Value = new List<NbtTag> { heightmaps, version } };
+            string region = Path.Combine(dir, "region");
+            Directory.CreateDirectory(region);
+            using (var bytes = new MemoryStream())
+            {
+                NbtDocument.WriteTree(bytes, chunk);
+                using (var file = new BinaryWriter(File.Create(Path.Combine(region, "r.-1.0.mca"))))
+                {
+                    file.BaseStream.SetLength(3 * 4096);
+                    file.BaseStream.Position = 31 * 4;
+                    file.Write(new byte[] { 0, 0, 2, 1 });
+                    file.BaseStream.Position = 8192;
+                    int size = (int)bytes.Length + 1;
+                    file.Write(new byte[] { (byte)(size >> 24), (byte)(size >> 16), (byte)(size >> 8), (byte)size, 3 });
+                    file.Write(bytes.ToArray());
+                }
+            }
+            var map = WorldHeightmap.Render(dir, "", -1, 0, 1, CancellationToken.None);
+            int edge = map.Image.PixelWidth;
+            Ok("Anvil 二维地图读取负坐标区块", map.Chunks == 1 && map.Unreadable == 0 &&
+                map.Elevation[(0 - map.OriginZ) * edge + (-16 - map.OriginX)] == 64, "(-16, 64, 0)");
+        }
+
+        private static void TestWorldBackup(string root)
+        {
+            string saves = Path.Combine(root, "world-backup", "saves");
+            string world = Path.Combine(saves, "Original");
+            Directory.CreateDirectory(Path.Combine(world, "region"));
+            File.WriteAllText(Path.Combine(world, "level.dat"), "level");
+            File.WriteAllText(Path.Combine(world, "session.lock"), "lock");
+            File.WriteAllText(Path.Combine(world, "region", "r.0.0.mca"), "region");
+            string zip = Path.Combine(root, "world-backup.zip");
+            WorldBackup.Export(world, zip);
+            WorldBackup.Import(zip, saves, "Restored");
+            string restored = Path.Combine(saves, "Restored");
+            Ok("世界备份与新目录导入", File.ReadAllText(Path.Combine(restored, "level.dat")) == "level" &&
+                File.ReadAllText(Path.Combine(restored, "region", "r.0.0.mca")) == "region", restored);
+            Ok("世界备份排除运行锁", !File.Exists(Path.Combine(restored, "session.lock")), "session.lock");
+            bool rejected = false;
+            try { WorldBackup.Import(zip, saves, "Original"); }
+            catch (IOException) { rejected = true; }
+            Ok("导入世界保留已有同名存档", rejected && File.ReadAllText(Path.Combine(world, "level.dat")) == "level", world);
+            string unsafeZip = Path.Combine(root, "unsafe-world.zip");
+            MakeZip(unsafeZip, new Dictionary<string, string> { { "world/level.dat", "level" }, { "world/../escape.txt", "unsafe" } });
+            rejected = false;
+            try { WorldBackup.Import(unsafeZip, saves, "Unsafe"); }
+            catch (InvalidDataException) { rejected = true; }
+            Ok("世界导入拒绝越界路径", rejected && !Directory.Exists(Path.Combine(saves, "Unsafe")), "world/../escape.txt");
+        }
 
         private static void TestMrpack(string root)
         {
@@ -1609,6 +1789,7 @@ namespace XCraft.Core
                 "resourcepack / shader → false");
             Ok("只有 Mod 需要加载器", ResourceCatalog.NeedsLoader("mod") && !ResourceCatalog.NeedsLoader("shader"),
                 "mod → true / shader → false");
+            Ok("CurseForge 地图使用 Worlds 分类", CurseForge.ClassIdOf("world") == 17, "classId 17");
 
             var pack = MakeEntry(ResourceCatalog.SourceModrinth, "fabulously-optimized", "Fabulously Optimized",
                 "robotkoer", "modpack", 5000000L, 4, new[] { "1.21.1" }, null);
