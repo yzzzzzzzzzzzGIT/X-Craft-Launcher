@@ -1,0 +1,139 @@
+<UserControl x:Class="XCraft.Views.AccountView"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:views="clr-namespace:XCraft.Views"
+             Foreground="{DynamicResource TextBrush}" UseLayoutRounding="True">
+    <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+        <StackPanel Margin="0,0,6,0">
+            <Grid>
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="49*" />
+                    <ColumnDefinition Width="14" />
+                    <ColumnDefinition Width="51*" />
+                </Grid.ColumnDefinitions>
+                <Border Style="{StaticResource Card}">
+                    <DockPanel>
+                        <DockPanel DockPanel.Dock="Top" Margin="0,0,0,14">
+                            <Button x:Name="AddAccountButton" DockPanel.Dock="Right" Content="添加账户" Click="AddAccount_Click" />
+                            <TextBlock Text="我的账户" Style="{StaticResource SectionTitle}" VerticalAlignment="Center" />
+                        </DockPanel>
+                        <DockPanel x:Name="OfflineNameEditor" DockPanel.Dock="Bottom" Margin="0,12,0,0">
+                            <Button DockPanel.Dock="Right" Content="保存昵称" Click="SaveNickname_Click" Margin="8,0,0,0" />
+                            <TextBox x:Name="OfflineNameBox" MaxLength="16" AutomationProperties.Name="离线玩家昵称" />
+                        </DockPanel>
+                        <ListBox x:Name="AccountBox" MaxHeight="280" SelectionChanged="AccountBox_SelectionChanged"
+                                 AutomationProperties.Name="账户列表">
+                            <ListBox.ItemTemplate>
+                                <DataTemplate>
+                                    <DockPanel>
+                                        <Button DockPanel.Dock="Right" Style="{StaticResource IconButton}" ToolTip="移除账户"
+                                                Click="RemoveAccount_Click" Tag="{Binding}">
+                                            <Path Style="{StaticResource Glyph}" Width="13" Height="13" Data="{StaticResource TrashIcon}"
+                                                  Stroke="{DynamicResource DangerBrush}" />
+                                        </Button>
+                                        <StackPanel VerticalAlignment="Center">
+                                            <TextBlock Text="{Binding Name}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
+                                            <TextBlock Text="{Binding TypeName}" Style="{StaticResource Caption}" FontSize="11.5" />
+                                        </StackPanel>
+                                    </DockPanel>
+                                </DataTemplate>
+                            </ListBox.ItemTemplate>
+                        </ListBox>
+                    </DockPanel>
+                </Border>
+
+                <Border Grid.Column="2" Style="{StaticResource Card}" Padding="16">
+                    <DockPanel>
+                        <DockPanel DockPanel.Dock="Top" Margin="0,0,0,11">
+                            <Button x:Name="RefreshSkinButton" DockPanel.Dock="Right" Content="刷新皮肤" Click="RefreshAvatar_Click" />
+                            <TextBlock Text="当前皮肤" Style="{StaticResource SectionTitle}" VerticalAlignment="Center" />
+                        </DockPanel>
+                        <Border DockPanel.Dock="Left" Width="116" CornerRadius="10"
+                                Background="{DynamicResource ControlBrush}" Margin="0,0,12,0">
+                            <StackPanel VerticalAlignment="Center">
+                                <views:SkinModelPreview x:Name="SkinBody" Height="216"
+                                                        ToolTip="拖动或按方向键旋转，双击复位"
+                                                        AutomationProperties.Name="可旋转的全身皮肤预览" />
+                                <TextBlock Text="拖动旋转" Style="{StaticResource Caption}" HorizontalAlignment="Center" Margin="0,0,0,8" />
+                            </StackPanel>
+                        </Border>
+                        <StackPanel VerticalAlignment="Center">
+                            <DockPanel Margin="0,0,0,10">
+                                <Image DockPanel.Dock="Left" x:Name="SkinHead" Width="36" Height="36" Margin="0,0,8,0"
+                                       RenderOptions.BitmapScalingMode="NearestNeighbor" />
+                                <StackPanel VerticalAlignment="Center">
+                                    <TextBlock x:Name="CurrentName" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
+                                    <TextBlock x:Name="CurrentSource" Style="{StaticResource Caption}" TextTrimming="CharacterEllipsis" />
+                                </StackPanel>
+                            </DockPanel>
+                            <ComboBox x:Name="ModelBox" Margin="0,0,0,8" SelectedIndex="0"
+                                      AutomationProperties.Name="皮肤模型" SelectionChanged="Model_Changed">
+                                <ComboBoxItem Content="经典模型（Steve）" />
+                                <ComboBoxItem Content="纤细模型（Alex）" />
+                            </ComboBox>
+                            <WrapPanel>
+                                <Button x:Name="ImportSkinButton" Content="导入 PNG" Click="ImportSkin_Click" Margin="0,0,6,6" Padding="9,6" />
+                                <Button x:Name="OfficialSkinListButton" Content="皮肤列表" Click="ShowOfficialSkins_Click"
+                                        Margin="0,0,6,6" Padding="9,6" Visibility="Collapsed" />
+                                <Button x:Name="ResetSkinButton" Content="还原皮肤" Click="ResetSkin_Click" Margin="0,0,0,6" Padding="9,6" />
+                                <Button Content="保存皮肤文件" Click="SaveSkin_Click" Margin="0,0,6,6" Padding="9,6" />
+                            </WrapPanel>
+                            <TextBlock x:Name="SkinStatus" Style="{StaticResource Caption}" TextWrapping="Wrap" />
+                        </StackPanel>
+                    </DockPanel>
+                </Border>
+            </Grid>
+            <Border x:Name="OfficialActions" Style="{StaticResource Card}" Margin="0,14,0,0" Visibility="Collapsed">
+                <StackPanel>
+                    <TextBlock Text="披风" Style="{StaticResource SectionTitle}" Margin="0,0,0,10" />
+                    <Grid x:Name="OfficialChoices" IsEnabled="False">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <ComboBox x:Name="CapeBox" Margin="0,0,8,0" DisplayMemberPath="Label"
+                                  AutomationProperties.Name="已拥有的披风" />
+                        <Button Grid.Column="1" Content="应用披风" Click="ApplyCape_Click" />
+                    </Grid>
+                    <TextBlock x:Name="OfficialStatus" Style="{StaticResource Caption}" Margin="0,8,0,0" TextWrapping="Wrap" />
+                    <WrapPanel Margin="0,10,0,0">
+                        <Button Content="CDK 兑换奖励" Tag="https://www.minecraft.net/redeem" Click="OfficialLink_Click" Margin="0,0,8,0" />
+                        <Button Content="更改微软密码" Tag="https://account.live.com/password/Change" Click="OfficialLink_Click" Margin="0,0,8,0" />
+                        <Button Content="更改 Java 玩家名" Tag="https://www.minecraft.net/msaprofile/mygames/editprofile" Click="OfficialLink_Click" />
+                    </WrapPanel>
+                </StackPanel>
+            </Border>
+            <Border Style="{StaticResource Card}" Margin="0,14,0,0">
+                <StackPanel>
+                    <TextBlock Text="我的皮肤" Style="{StaticResource SectionTitle}" />
+                    <TextBlock x:Name="LibraryEmpty" Text="导入 Minecraft 皮肤 PNG 后，可从这里切换。" Style="{StaticResource Caption}" Margin="0,8,0,0" />
+                    <ItemsControl x:Name="SkinLibrary" Margin="0,9,0,0">
+                        <ItemsControl.ItemsPanel>
+                            <ItemsPanelTemplate><WrapPanel /></ItemsPanelTemplate>
+                        </ItemsControl.ItemsPanel>
+                        <ItemsControl.ItemTemplate>
+                            <DataTemplate>
+                                <Border Background="{DynamicResource ControlBrush}" CornerRadius="9" Padding="9"
+                                        Width="132" Margin="0,0,8,8">
+                                    <StackPanel>
+                                        <Image Source="{Binding Preview}" Width="52" Height="52" RenderOptions.BitmapScalingMode="NearestNeighbor" />
+                                        <TextBlock Margin="0,5,0,5" Text="{Binding Entry.Name}" TextAlignment="Center"
+                                                   TextTrimming="CharacterEllipsis" ToolTip="{Binding Entry.Name}" />
+                                        <DockPanel>
+                                            <Button DockPanel.Dock="Right" Style="{StaticResource IconButton}" Click="RemoveSkin_Click"
+                                                    Tag="{Binding Entry}" ToolTip="移除皮肤">
+                                                <Path Style="{StaticResource Glyph}" Data="{StaticResource TrashIcon}" Width="12" Height="12" />
+                                            </Button>
+                                            <Button Click="ApplySkin_Click" Tag="{Binding Entry}" Padding="5,5" Content="{Binding Action}"
+                                                    IsEnabled="{Binding CanApply}" HorizontalContentAlignment="Center" />
+                                        </DockPanel>
+                                    </StackPanel>
+                                </Border>
+                            </DataTemplate>
+                        </ItemsControl.ItemTemplate>
+                    </ItemsControl>
+                </StackPanel>
+            </Border>
+        </StackPanel>
+    </ScrollViewer>
+</UserControl>

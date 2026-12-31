@@ -18,6 +18,8 @@ namespace XCraft.Core
         public string ProjectType { get; set; }
         public string Author { get; set; }
         public long Downloads { get; set; }
+        public string DisplayName => ZhNames.DisplayName(Slug, Title);
+        public string DisplayDescription => ZhNames.Lookup(Slug, Title)?.DescZh ?? Description;
         /// <summary>搜索结果里带的游戏版本列表（不需要再查 /version）。</summary>
         public readonly List<string> Versions = new List<string>();
         /// <summary>搜索结果里带的加载器（来自 categories 里的 fabric/forge/neoforge/quilt）。</summary>
@@ -63,6 +65,11 @@ namespace XCraft.Core
         private const string Api = "https://api.modrinth.com/v2";
 
         public static List<ModrinthProject> Search(string query, string projectType, string gameVersion, string loader)
+            => SearchPageAsync(query, projectType, gameVersion, loader, 0, 20, CancellationToken.None)
+                .GetAwaiter().GetResult().Items;
+
+        public static async Task<ResourcePage<ModrinthProject>> SearchPageAsync(string query, string projectType,
+            string gameVersion, string loader, int offset, int limit, CancellationToken token)
         {
             var facets = new List<string> { "[\"project_type:" + projectType + "\"]" };
             if (!string.IsNullOrEmpty(gameVersion))
@@ -70,14 +77,20 @@ namespace XCraft.Core
             if (!string.IsNullOrEmpty(loader))
                 facets.Add("[\"categories:" + loader + "\"]");
 
-            string url = Api + "/search?limit=20&index=downloads&query=" + Uri.EscapeDataString(query ?? "") +
+            string url = Api + "/search?limit=" + limit + "&offset=" + offset +
+                         "&index=" + (string.IsNullOrEmpty(query) ? "downloads" : "relevance") +
+                         "&query=" + Uri.EscapeDataString(query ?? "") +
                          "&facets=" + Uri.EscapeDataString("[" + string.Join(",", facets) + "]");
 
-            string text = Downloader.GetString(url);
+            string text = await Downloader.GetStringAsync(url, null, token).ConfigureAwait(false);
+            return ParseSearchPage(text, offset, limit);
+        }
+
+        internal static ResourcePage<ModrinthProject> ParseSearchPage(string text, int offset, int limit)
+        {
             var node = Json.ParseText(text);
-            var hits = Json.GetArr(node, "hits");
-            var list = new List<ModrinthProject>();
-            if (hits == null) return list;
+            var hits = Json.GetArr(node, "hits") ?? Array.Empty<object>();
+            var page = new ResourcePage<ModrinthProject>();
 
             foreach (object raw in hits)
             {
@@ -108,9 +121,13 @@ namespace XCraft.Core
                             project.Loaders.Add(name);
                     }
                 }
-                list.Add(project);
+                page.Items.Add(project);
             }
-            return list;
+            int next = offset + hits.Length;
+            object total = Json.Get(node, "total_hits");
+            if (hits.Length > 0 && (total != null ? next < Json.Int(total) : hits.Length == limit))
+                page.NextOffset = next;
+            return page;
         }
 
         /// <summary>拿该项目在该版本/加载器下最新的一个文件。</summary>

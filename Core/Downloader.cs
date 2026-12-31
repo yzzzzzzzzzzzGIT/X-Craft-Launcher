@@ -1,5 +1,8 @@
 using System;
 using System.IO;
+using System.Linq;
+using System.Net;
+using System.Net.Http.Headers;
 using System.Net.Http;
 using System.Text;
 using System.Threading;
@@ -20,6 +23,7 @@ namespace XCraft.Core
             {
                 AllowAutoRedirect = true,
                 MaxAutomaticRedirections = 10,
+                MaxConnectionsPerServer = 48,
                 AutomaticDecompression = System.Net.DecompressionMethods.GZip | System.Net.DecompressionMethods.Deflate
             };
             var client = new HttpClient(handler) { Timeout = TimeSpan.FromMinutes(10) };
@@ -43,18 +47,18 @@ namespace XCraft.Core
             return GetStringWithHeaderAsync(url, headerName, headerValue).GetAwaiter().GetResult();
         }
 
-        public static async Task<string> GetStringWithHeaderAsync(string url, string headerName, string headerValue)
+        public static async Task<string> GetStringWithHeaderAsync(string url, string headerName, string headerValue,
+            CancellationToken token = default(CancellationToken))
         {
             using (var request = new HttpRequestMessage(HttpMethod.Get, url))
             {
                 if (!string.IsNullOrEmpty(headerName))
                     request.Headers.TryAddWithoutValidation(headerName, headerValue);
-                using (var response = await Client.SendAsync(request).ConfigureAwait(false))
+                using (var response = await Client.SendAsync(request, token).ConfigureAwait(false))
                 {
-                    string text = await response.Content.ReadAsStringAsync().ConfigureAwait(false);
                     if (!response.IsSuccessStatusCode)
-                        throw new HttpRequestException($"{(int)response.StatusCode} {response.ReasonPhrase}：{text}");
-                    return text;
+                        throw new HttpRequestException($"{(int)response.StatusCode} {response.ReasonPhrase}");
+                    return await response.Content.ReadAsStringAsync().ConfigureAwait(false);
                 }
             }
         }
@@ -129,6 +133,153 @@ namespace XCraft.Core
         public static async Task DownloadAsync(string url, string dest, Action<long, long> progress, CancellationToken ct,
             Action<string> log)
         {
+            // CurseForge 的文件 CDN 先试镜像，失败再回官方原链。
+            string mirrored = Mirror.ModUrl(url);
+            if (!string.Equals(mirrored, url, StringComparison.OrdinalIgnoreCase))
+            {
+                try
+                {
+                    await DownloadOnceAsync(mirrored, dest, progress, ct, log).ConfigureAwait(false);
+                    return;
+                }
+                catch (OperationCanceledException) when (ct.IsCancellationRequested)
+                {
+                    throw;
+                }
+                catch (Exception ex)
+                {
+                    log?.Invoke("镜像下载失败，改走官方：" + ex.Message);
+                }
+            }
+            await DownloadOnceAsync(url, dest, progress, ct, log).ConfigureAwait(false);
+        }
+
+        internal static async Task DownloadGameFileAsync(string url, string dest, long size, string sha1,
+            Action<long> progress, CancellationToken ct)
+        {
+            Directory.CreateDirectory(Path.GetDirectoryName(dest));
+            string staging = dest + "." + Guid.NewGuid().ToString("N") + ".part";
+            try
+            {
+                bool segmented = size >= 8 * 1024 * 1024 && !string.IsNullOrEmpty(sha1);
+                if (segmented)
+                {
+                    try
+                    {
+                        using (var file = File.Create(staging)) file.SetLength(size);
+                        using (var segments = CancellationTokenSource.CreateLinkedTokenSource(ct))
+                        {
+                            const int count = 4;
+                            long received = 0;
+                            var progressLock = new object();
+                            async Task DownloadSegment(int index)
+                            {
+                                try
+                                {
+                                    await TransferGameFileAsync(url, staging, size, size * index / count,
+                                        size * (index + 1) / count - 1,
+                                        bytes =>
+                                        {
+                                            lock (progressLock) progress?.Invoke(received += bytes);
+                                        },
+                                        segments.Token).ConfigureAwait(false);
+                                }
+                                catch
+                                {
+                                    segments.Cancel();
+                                    throw;
+                                }
+                            }
+
+                            await Task.WhenAll(Enumerable.Range(0, count).Select(DownloadSegment)).ConfigureAwait(false);
+                        }
+
+                        if (!MatchesHash(staging, sha1)) throw new IOException("分段下载的文件校验失败。");
+                    }
+                    catch (Exception) when (!ct.IsCancellationRequested)
+                    {
+                        segmented = false;
+                        progress?.Invoke(0);
+                    }
+                }
+
+                if (!segmented)
+                {
+                    long received = 0;
+                    await TransferGameFileAsync(url, staging, size, 0, null,
+                        bytes => progress?.Invoke(received += bytes), ct).ConfigureAwait(false);
+                    if (!MatchesHash(staging, sha1)) throw new IOException("下载文件校验失败。");
+                }
+
+                ct.ThrowIfCancellationRequested();
+                if (File.Exists(dest)) File.Replace(staging, dest, null);
+                else File.Move(staging, dest);
+            }
+            finally
+            {
+                try { File.Delete(staging); }
+                catch (IOException) { }
+                catch (UnauthorizedAccessException) { }
+            }
+        }
+
+        internal static bool MatchesHash(string path, string sha1)
+            => string.IsNullOrEmpty(sha1) ||
+                string.Equals(ModpackInstaller.Sha1Of(path), sha1, StringComparison.OrdinalIgnoreCase);
+
+        private static async Task TransferGameFileAsync(string url, string staging, long size, long start, long? end,
+            Action<int> received, CancellationToken ct)
+        {
+            using (var deadline = CancellationTokenSource.CreateLinkedTokenSource(ct))
+            using (var request = new HttpRequestMessage(HttpMethod.Get, url))
+            {
+                if (end.HasValue) request.Headers.Range = new RangeHeaderValue(start, end.Value);
+                deadline.CancelAfter(TimeSpan.FromSeconds(15));
+                try
+                {
+                    using (var response = await Client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, deadline.Token)
+                               .ConfigureAwait(false))
+                    {
+                        response.EnsureSuccessStatusCode();
+                        var range = response.Content.Headers.ContentRange;
+                        if (end.HasValue && (response.StatusCode != HttpStatusCode.PartialContent ||
+                            range?.Unit != "bytes" || range.From != start || range.To != end || range.Length != size))
+                            throw new IOException("下载源不支持所请求的文件分段。");
+
+                        long expected = end.HasValue ? end.Value - start + 1 : size;
+                        var buffer = new byte[expected > 0 && expected < 65536 ? (int)expected : 65536];
+                        using (var input = await response.Content.ReadAsStreamAsync().ConfigureAwait(false))
+                        using (var file = new FileStream(staging, end.HasValue ? FileMode.Open : FileMode.Create,
+                                   FileAccess.Write, FileShare.Write, buffer.Length, true))
+                        using (deadline.Token.Register(() => response.Dispose()))
+                        {
+                            file.Position = start;
+                            long written = 0;
+                            while (true)
+                            {
+                                deadline.CancelAfter(TimeSpan.FromSeconds(15));
+                                int length = await input.ReadAsync(buffer, 0, buffer.Length, deadline.Token).ConfigureAwait(false);
+                                if (length == 0) break;
+                                written += length;
+                                if (expected > 0 && written > expected) throw new IOException("下载文件超过预期大小。");
+                                await file.WriteAsync(buffer, 0, length, deadline.Token).ConfigureAwait(false);
+                                received(length);
+                            }
+                            if (expected > 0 && written != expected) throw new IOException("下载文件大小不完整。");
+                        }
+                    }
+                }
+                catch (Exception) when (deadline.IsCancellationRequested)
+                {
+                    ct.ThrowIfCancellationRequested();
+                    throw new IOException("下载源连续 15 秒未响应。");
+                }
+            }
+        }
+
+        private static async Task DownloadOnceAsync(string url, string dest, Action<long, long> progress,
+            CancellationToken ct, Action<string> log)
+        {
             string dir = Path.GetDirectoryName(dest);
             if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
 
@@ -141,7 +292,7 @@ namespace XCraft.Core
                 {
                     string finalUrl = response.RequestMessage == null || response.RequestMessage.RequestUri == null
                         ? url
-                        : response.RequestMessage.RequestUri.ToString();
+                        : response.RequestMessage.RequestUri.GetLeftPart(UriPartial.Path);
                     log(string.Format("下载 {0} → {1}（状态 {2}，{3}）", url, finalUrl,
                         (int)response.StatusCode, total > 0 ? ExportResult.SizeText(total) : "体积未知"));
                 }

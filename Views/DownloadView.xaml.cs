@@ -1,12 +1,15 @@
 using System;
 using System.Collections.Generic;
+using System.Collections.ObjectModel;
 using System.IO;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Threading;
 using XCraft.Core;
+using XCraft.Themes;
 
 namespace XCraft.Views
 {
@@ -17,71 +20,83 @@ namespace XCraft.Views
         public override string ToString() => Name;
     }
 
-    /// <summary>Mod 的加载器下拉项（值给 API 用，名字给用户看）。</summary>
-    public class ModLoaderOption
-    {
-        public string Key { get; set; }
-        public string Name { get; set; }
-        public override string ToString() => Name;
-    }
-
     public partial class DownloadView : UserControl
     {
         public Func<string> GameDirProvider { get; set; }
         public Func<string> JavaPathProvider { get; set; }
+        public Func<int, string> GameJavaProvider { get; set; }
         public Func<List<GameDirEntry>> GameDirsProvider { get; set; }
         public Func<string> CurseForgeKeyProvider { get; set; }
-        public Func<bool> IsolationProvider { get; set; }
-        public Func<string> SelectedVersionProvider { get; set; }
+        public Func<GameVersion, bool> IsolationProvider { get; set; }
+        public Func<bool, bool, bool> NewIsolationProvider { get; set; }
+        public Action<string, string, bool> RecordInstallIsolation { get; set; }
+
+        private bool IsolateNew(bool modded, bool preview) =>
+            NewIsolationProvider?.Invoke(modded, preview) ?? IsolationProvider?.Invoke(null) ?? false;
+        public Func<List<GameVersion>> InstancesProvider { get; set; }
+        public Func<GameVersion> SelectedInstanceProvider { get; set; }
         public Action<string, bool> Report { get; set; }
         public Action OnInstalled { get; set; }
+        public Action OnJavaChanged { get; set; }
+
+        private List<OptiFineVersion> _optiFineVersions;
+        private OptiFineVersion _selectedOptiFine;
+        private Task<List<OptiFineVersion>> _optiFineRequest;
+        private int _optiFineGeneration;
+        private List<JavaEntry> _localJava = new List<JavaEntry>();
 
         private readonly List<RemoteVersion> _manifest = new List<RemoteVersion>();
-        private List<ResourceRow> _rows = new List<ResourceRow>();
+        private const int SearchPageSize = 24;
+        private readonly ObservableCollection<object> _searchResults = new ObservableCollection<object>();
+        private readonly HashSet<string> _resultIds = new HashSet<string>(StringComparer.Ordinal);
+        private readonly DispatcherTimer _searchDelay = new DispatcherTimer();
+        private CancellationTokenSource _pageRequest;
+        private int? _nextOffset;
+        private bool _pageFailed;
+        private bool _loadingManifest;
+        private bool _fillingFilters;
+        private const string AnyGame = "不限版本";
+        private const string AnyLoader = "不限加载器";
+        private string ResourceGame => ResourceGameBox.SelectedItem is string game && game != AnyGame ? game : null;
+        private UiProgress<Tuple<double, string>> _progress;
         private bool _manifestReady;
         private bool _busy;
+        public bool InstallationInProgress => _busy;
+        public Func<bool> CanInstall { get; set; }
         private CancellationTokenSource _cts;
         private string _category = "vanilla";
         private int _loaderGeneration;
-        private int _searchGeneration;
-
-        // 详情面板：当前选中的来源 + 合并进来的全部来源
-        private ModrinthDetail _detail;
-        private ResourceEntry _detailEntry;
-        private List<ResourceEntry> _detailEntries = new List<ResourceEntry>();
-        private string _detailRequest;
-        private bool _suppressDetailSource;
+        private int _worldGeneration;
+        private string _preferredDataWorld;
 
         private static readonly Dictionary<string, string> Names = new Dictionary<string, string>
         {
-            { "vanilla", "游戏本体" }, { "modpack", "整合包" }, { "mod", "Mod" },
+            { "vanilla", "游戏本体" }, { "modpack", "整合包" }, { "mod", "模组" },
             { "resourcepack", "资源包" }, { "shader", "光影" }, { "datapack", "数据包" }
-        };
-
-        private static readonly string[] FallbackGameVersions =
-        {
-            "1.21.4", "1.21.1", "1.20.6", "1.20.4", "1.20.1", "1.19.4", "1.19.2", "1.18.2", "1.16.5", "1.12.2"
         };
 
         public DownloadView()
         {
             InitializeComponent();
-
+            SearchList.ItemsSource = _searchResults;
+            _searchDelay.Tick += (s, e) =>
+            {
+                _searchDelay.Stop();
+                _ = LoadSearchPageAsync();
+            };
+            IsVisibleChanged += (s, e) =>
+            {
+                if (IsVisible && IsResourceCategory && _pageRequest == null && !_pageFailed && _searchResults.Count == 0)
+                    QueueSearch();
+            };
             VanillaFilter.ItemsSource = new[] { "全部", "正式版", "快照" };
             VanillaFilter.SelectedIndex = 1;
-
-            SourceBox.ItemsSource = ResourceCatalog.SourceLabels;
+            SourceBox.ItemsSource = new[] { "Modrinth", "CurseForge" };
             SourceBox.SelectedIndex = 0;
-
-            ModLoaderBox.ItemsSource = new[]
-            {
-                new ModLoaderOption { Key = "fabric", Name = "Fabric" },
-                new ModLoaderOption { Key = "forge", Name = "Forge" },
-                new ModLoaderOption { Key = "neoforge", Name = "NeoForge" },
-                new ModLoaderOption { Key = "quilt", Name = "Quilt" }
-            };
-            ModLoaderBox.SelectedIndex = 0;
-
+            ResourceGameBox.ItemsSource = new[] { AnyGame };
+            ResourceGameBox.SelectedIndex = 0;
+            ResourceLoaderBox.ItemsSource = new[] { AnyLoader, "Fabric", "Forge", "NeoForge", "Quilt" };
+            ResourceLoaderBox.SelectedIndex = 0;
             LoaderKindBox.ItemsSource = new[]
             {
                 new LoaderOption { Kind = LoaderKind.None, Name = "原版（不装加载器）" },
@@ -90,29 +105,35 @@ namespace XCraft.Views
                 new LoaderOption { Kind = LoaderKind.NeoForge, Name = "NeoForge" }
             };
             LoaderKindBox.SelectedIndex = 0;
-
-            ResourceGameBox.ItemsSource = FallbackGameVersions;
-            ResourceGameBox.SelectedIndex = 0;
-
+            LoaderTip.Text = "原版只安装官方游戏文件。需要模组时，请选择对应的加载器。";
             Loaded += (s, e) =>
             {
-                FillTargetDirs();
+                if (TargetDirBox.Items.Count == 0) FillTargetDirs();
                 if (!_manifestReady) _ = LoadManifestAsync();
-                ApplyCategoryLayout();
             };
         }
 
-        /// <summary>安装目标目录：默认选上次启动用的目录。</summary>
+        /// <summary>安装目标默认跟随当前游戏目录。</summary>
         public void FillTargetDirs()
         {
             var dirs = GameDirsProvider?.Invoke();
-            if (dirs == null || dirs.Count == 0) return;
+            if (dirs == null || dirs.Count == 0)
+            {
+                TargetDirBox.ItemsSource = null;
+                PackDirectoryBox.ItemsSource = null;
+                return;
+            }
 
-            string preferred = GameDirProvider?.Invoke();
+            string preferred = (TargetDirBox.SelectedItem as GameDirEntry)?.Path ?? GameDirProvider?.Invoke();
             TargetDirBox.ItemsSource = null;
             TargetDirBox.ItemsSource = dirs;
             TargetDirBox.SelectedItem = dirs.FirstOrDefault(d =>
                 string.Equals(d.Path, preferred, StringComparison.OrdinalIgnoreCase)) ?? dirs[0];
+            var packPath = (PackDirectoryBox.SelectedItem as GameDirEntry)?.Path ?? GameDirProvider?.Invoke();
+            PackDirectoryBox.ItemsSource = null;
+            PackDirectoryBox.ItemsSource = dirs;
+            PackDirectoryBox.SelectedItem = dirs.FirstOrDefault(d =>
+                string.Equals(d.Path, packPath, StringComparison.OrdinalIgnoreCase)) ?? dirs[0];
         }
 
         /// <summary>供调试直接选加载器类型。</summary>
@@ -132,70 +153,127 @@ namespace XCraft.Views
         }
 
         /// <summary>供外部/调试直接切分类。</summary>
-        public void SelectCategory(string tag)
+        public void SelectCategory(string tag, string world = null, GameVersion instance = null)
         {
             foreach (object item in CategoryList.Items)
             {
                 if (item is ListBoxItem li && string.Equals(li.Tag as string, tag, StringComparison.OrdinalIgnoreCase))
                 {
                     CategoryList.SelectedItem = li;
+                    if (_category == "mod" && _manifestReady) SelectInstalledGame();
+                    if (instance != null)
+                    {
+                        RefreshTarget();
+                        var match = DetailInstanceBox.Items.OfType<GameVersion>().FirstOrDefault(v =>
+                            v.Id == instance.Id && string.Equals(v.Root, instance.Root, StringComparison.OrdinalIgnoreCase));
+                        if (match != null) DetailInstanceBox.SelectedItem = match;
+                    }
+                    if (_category == "datapack" && world != null)
+                    {
+                        _preferredDataWorld = world;
+                        RefreshWorldTargets(world);
+                    }
                     return;
                 }
             }
         }
 
-        /// <summary>调试：直接跑一次搜索（截图 / 冒烟用）。</summary>
-        public void DebugSearch(string query)
-        {
-            if (SearchBox != null) SearchBox.Text = query ?? "";
-            Search_Click(null, null);
-        }
-
         // ---------------------------------------------------------------- 数据
+
+        private void RefreshManifest_Click(object sender, RoutedEventArgs e) => _ = LoadManifestAsync();
 
         private async Task LoadManifestAsync()
         {
-            TaskText.Text = "正在获取 Mojang 版本列表…";
+            if (_loadingManifest) return;
+            _loadingManifest = true;
+            ManifestRefreshButton.IsEnabled = false;
+            ManifestMessage.Text = "正在获取版本列表…";
+            RetryButton.Visibility = Visibility.Collapsed;
+            if (!_busy && _category == "vanilla") TaskText.Text = "正在获取官方版本列表…";
             try
             {
                 var list = await Task.Run(() => GameDownloader.FetchVersions());
-                Dispatcher.Invoke(() =>
-                {
-                    _manifest.Clear();
-                    _manifest.AddRange(list);
-                    _manifestReady = true;
-                    FillVanilla();
-                    FillResourceGames();
-                    TaskText.Text = $"已载入 {_manifest.Count} 个官方版本";
-                });
+                if (list.Count == 0) throw new InvalidOperationException("官方版本列表为空。");
+                _manifest.Clear();
+                _manifest.AddRange(list);
+                _manifestReady = true;
+                FillVanilla();
+                FillResourceGames();
             }
             catch (Exception ex)
             {
-                Dispatcher.Invoke(() => Report?.Invoke("获取版本列表失败：" + ex.Message, true));
+                if (!_manifestReady)
+                {
+                    ManifestMessage.Text = "暂时无法获取官方版本列表";
+                    RetryButton.Visibility = Visibility.Visible;
+                }
+                if (!_busy && _category == "vanilla") TaskText.Text = "获取失败，请检查网络或下载源。";
+                Report?.Invoke("获取版本列表失败：" + ex.Message, true);
             }
+            finally
+            {
+                _loadingManifest = false;
+                ManifestRefreshButton.IsEnabled = true;
+            }
+        }
+
+        private void VersionSearch_Changed(object sender, TextChangedEventArgs e)
+        {
+            if (VersionPlaceholder != null)
+                VersionPlaceholder.Visibility = VersionSearch.Text.Length == 0 ? Visibility.Visible : Visibility.Collapsed;
+            if (_manifestReady) FillVanilla();
         }
 
         private void FillVanilla()
         {
-            int mode = VanillaFilter?.SelectedIndex ?? 0;
+            int mode = VanillaFilter.SelectedIndex;
+            string term = VersionSearch.Text.Trim();
             IEnumerable<RemoteVersion> source = _manifest;
-            if (mode == 1) source = _manifest.Where(v => v.Type == "release");
-            else if (mode == 2) source = _manifest.Where(v => v.Type == "snapshot");
+            if (mode == 1) source = source.Where(v => v.Type == "release");
+            else if (mode == 2) source = source.Where(v => v.Type == "snapshot");
+            if (term.Length > 0) source = source.Where(v => v.Id.IndexOf(term, StringComparison.OrdinalIgnoreCase) >= 0);
             var list = source.ToList();
             string keep = (RemoteList.SelectedItem as RemoteVersion)?.Id;
             RemoteList.ItemsSource = list;
-            var pick = list.FirstOrDefault(v => v.Id == keep) ?? list.FirstOrDefault();
-            if (pick != null) RemoteList.SelectedItem = pick;
-            TaskText.Text = $"{list.Count} 个版本";
+            RemoteList.SelectedItem = list.FirstOrDefault(v => string.Equals(v.Id, term, StringComparison.OrdinalIgnoreCase))
+                ?? list.FirstOrDefault(v => v.Id == keep) ?? list.FirstOrDefault();
+            if (RemoteList.SelectedItem != null) RemoteList.ScrollIntoView(RemoteList.SelectedItem);
+            ManifestEmpty.Visibility = list.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
+            ManifestMessage.Text = "没有匹配的版本，请调整筛选条件。";
+            RetryButton.Visibility = Visibility.Collapsed;
+            if (!_busy && _category == "vanilla") TaskText.Text = $"共 {list.Count} 个版本";
+            UpdateActionState();
         }
 
         private void FillResourceGames()
         {
             var releases = _manifest.Where(v => v.Type == "release").Select(v => v.Id).ToList();
-            if (releases.Count == 0) return;
             string keep = ResourceGameBox.SelectedItem as string;
-            ResourceGameBox.ItemsSource = releases;
-            ResourceGameBox.SelectedItem = releases.Contains(keep) ? keep : releases[0];
+            bool firstLoad = ResourceGameBox.Items.Count <= 1;
+            releases.Insert(0, AnyGame);
+
+            _fillingFilters = true;
+            try
+            {
+                ResourceGameBox.ItemsSource = releases;
+                ResourceGameBox.SelectedItem = releases.Contains(keep) ? keep : AnyGame;
+            }
+            finally
+            {
+                _fillingFilters = false;
+            }
+            if (!firstLoad && _category != "vanilla" && keep != ResourceGameBox.SelectedItem as string)
+                ResetSearch();
+        }
+
+        private void SelectInstalledGame()
+        {
+            string id = SelectedInstanceProvider?.Invoke()?.MinecraftVersion;
+            if (string.IsNullOrEmpty(id)) return;
+            string game = ResourceGameBox.Items.OfType<string>().FirstOrDefault(version =>
+                id.Equals(version, StringComparison.OrdinalIgnoreCase) ||
+                id.StartsWith(version + "-", StringComparison.OrdinalIgnoreCase));
+            if (game != null) ResourceGameBox.SelectedItem = game;
         }
 
         private void VanillaFilter_SelectionChanged(object sender, SelectionChangedEventArgs e)
@@ -212,6 +290,9 @@ namespace XCraft.Views
 
         private void LoaderKind_SelectionChanged(object sender, SelectionChangedEventArgs e)
         {
+            // 安装本体时顺带设置模组筛选，反向筛选不改变已经选好的安装方案。
+            if (LoaderKindBox.SelectedItem is LoaderOption option)
+                ResourceLoaderBox.SelectedItem = option.Kind == LoaderKind.None ? AnyLoader : option.Name;
             if (!_manifestReady) return;
             _ = RefreshLoadersAsync();
         }
@@ -222,20 +303,33 @@ namespace XCraft.Views
             int generation = ++_loaderGeneration;
             var remote = RemoteList.SelectedItem as RemoteVersion;
             var option = LoaderKindBox.SelectedItem as LoaderOption;
-            if (remote == null || option == null) return;
-
+            InstallTitle.Text = remote == null ? "请选择游戏版本" : "Minecraft " + remote.Id;
+            InstallSubtitle.Text = remote?.SubText ?? "Minecraft Java 版";
+            OptiFineOptions.Visibility = remote != null && option?.Kind == LoaderKind.Forge
+                ? Visibility.Visible : Visibility.Collapsed;
+            OptiFineBox.IsChecked = false;
+            OptiFineBox.IsEnabled = false;
+            LoaderVersionBox.IsEnabled = false;
+            LoaderVersionBox.ItemsSource = null;
+            LoaderPlaceholder.Visibility = Visibility.Visible;
+            LoaderPlaceholder.Text = "无需选择";
+            UpdateActionState();
+            if (remote == null || option == null)
+            {
+                LoaderTip.Text = "";
+                return;
+            }
             if (option.Kind == LoaderKind.None)
             {
-                LoaderVersionBox.ItemsSource = null;
-                LoaderVersionBox.IsEnabled = false;
-                LoaderTip.Text = "原版：只装 Mojang 官方文件，不带任何模组加载器。";
+                LoaderTip.Text = "原版只安装官方游戏文件。需要模组时，请选择对应的加载器。";
                 return;
             }
 
-            LoaderVersionBox.IsEnabled = false;
-            LoaderVersionBox.ItemsSource = null;
-            LoaderTip.Text = $"正在查 {remote.Id} 支持的 {option.Name} 版本…";
-
+            LoaderPlaceholder.Text = "查询中…";
+            LoaderTip.Text = $"正在查询 {remote.Id} 支持的 {option.Name} 版本…";
+            // 快速输入版本号或按方向键时，只查询最后一次选择。
+            await Task.Delay(180);
+            if (generation != _loaderGeneration) return;
             List<LoaderResolver.LoaderVersionOption> versions;
             try
             {
@@ -243,8 +337,10 @@ namespace XCraft.Views
             }
             catch (Exception ex)
             {
-                versions = new List<LoaderResolver.LoaderVersionOption>();
-                if (generation == _loaderGeneration) LoaderTip.Text = "查询失败：" + ex.Message;
+                if (generation != _loaderGeneration) return;
+                LoaderPlaceholder.Text = "查询失败";
+                LoaderTip.Text = "查询失败：" + ex.Message;
+                return;
             }
             if (generation != _loaderGeneration) return;
 
@@ -259,534 +355,467 @@ namespace XCraft.Views
             }
             else
             {
+                LoaderPlaceholder.Text = "暂无可用版本";
                 LoaderTip.Text = option.Kind == LoaderKind.NeoForge
                     ? $"{remote.Id} 没有可用的 NeoForge（NeoForge 只支持 1.20.2 及以后）。"
                     : $"{remote.Id} 没有可用的 {option.Name} 版本，换个游戏版本或换个加载器。";
             }
         }
 
+        private void LoaderVersion_SelectionChanged(object sender, SelectionChangedEventArgs e)
+        {
+            if (LoaderPlaceholder == null) return;
+            LoaderPlaceholder.Visibility = LoaderVersionBox.SelectedItem == null ? Visibility.Visible : Visibility.Collapsed;
+            OptiFineBox.IsEnabled = (LoaderKindBox.SelectedItem as LoaderOption)?.Kind == LoaderKind.Forge &&
+                LoaderVersionBox.SelectedItem != null;
+            _ = RefreshOptiFineAsync();
+            UpdateActionState();
+        }
+
+        private void OptiFine_Changed(object sender, RoutedEventArgs e)
+            => _ = RefreshOptiFineAsync(OptiFineBox.IsChecked == true);
+
+        private async Task RefreshOptiFineAsync(bool chooseCompatibleForge = false)
+        {
+            if (OptiFineHint == null) return;
+            int generation = ++_optiFineGeneration;
+            _selectedOptiFine = null;
+            OptiFineHint.Text = "";
+            UpdateActionState();
+            if (OptiFineBox.IsChecked != true || RemoteList.SelectedItem is not RemoteVersion remote ||
+                LoaderVersionBox.SelectedItem is not LoaderResolver.LoaderVersionOption forge) return;
+
+            OptiFineHint.Text = "正在查询兼容版本…";
+            try
+            {
+                if (_optiFineVersions == null)
+                {
+                    if (_optiFineRequest == null) _optiFineRequest = Task.Run(() => OptiFine.FetchList());
+                    var request = _optiFineRequest;
+                    try { _optiFineVersions = await request; }
+                    finally { if (_optiFineRequest == request) _optiFineRequest = null; }
+                }
+                if (generation != _optiFineGeneration) return;
+                var versions = OptiFine.FilterForGame(_optiFineVersions, remote.Id)
+                    .OrderBy(version => version.IsPreview)
+                    .ThenByDescending(version => version.Patch, StringComparer.OrdinalIgnoreCase)
+                    .ToList();
+                _selectedOptiFine = versions.FirstOrDefault(version => OptiFine.FitsForge(version, forge.Version));
+                if (_selectedOptiFine == null && chooseCompatibleForge)
+                {
+                    var forgeOptions = LoaderVersionBox.Items.OfType<LoaderResolver.LoaderVersionOption>();
+                    var compatible = versions.Select(version =>
+                            forgeOptions.FirstOrDefault(candidate => OptiFine.FitsForge(version, candidate.Version)))
+                        .FirstOrDefault(candidate => candidate != null);
+                    if (compatible != null)
+                    {
+                        LoaderVersionBox.SelectedItem = compatible;
+                        Report?.Invoke("已选择与 OptiFine 兼容的 Forge " + compatible.Version + "。", false);
+                        return;
+                    }
+                }
+
+                OptiFineHint.Text = _selectedOptiFine?.DisplayName ??
+                    "当前 Forge 没有兼容的 OptiFine，可重新勾选以自动匹配。";
+            }
+            catch (Exception ex)
+            {
+                if (generation == _optiFineGeneration) OptiFineHint.Text = "查询失败，可重新勾选重试。" + ex.Message;
+            }
+            finally
+            {
+                if (generation == _optiFineGeneration) UpdateActionState();
+            }
+        }
+
+        private bool IsResourceCategory => _category != "vanilla" && _category != "java";
+
+        private void UpdateActionState()
+        {
+            if (ActionButton == null) return;
+            bool vanilla = _category == "vanilla";
+            var loader = LoaderKindBox.SelectedItem as LoaderOption;
+            bool available = vanilla
+                ? RemoteList.SelectedItem != null && (loader?.Kind == LoaderKind.None || LoaderVersionBox.SelectedItem != null)
+                : _category == "java" ? SelectedJavaMajor > 0 && JavaDistributionAvailable && InstalledJava == null
+                : SearchList.SelectedItem != null;
+            if (vanilla && OptiFineBox.IsChecked == true) available &= _selectedOptiFine != null;
+            bool java = _category == "java";
+            ImportPackButton.IsEnabled = !_busy;
+            ActionButton.IsEnabled = !_busy && vanilla && available;
+            ActionButton.Visibility = vanilla ? Visibility.Visible : Visibility.Collapsed;
+            JavaDownloadButton.IsEnabled = java && !_busy && available;
+            TaskFooter.Visibility = vanilla || _busy ? Visibility.Visible : Visibility.Collapsed;
+            bool targetReady = _category == "modpack" || (DetailInstance != null
+                && (_category != "datapack" || DataWorldBox?.SelectedItem != null));
+            if (DetailDownloadButton != null)
+                DetailDownloadButton.IsEnabled = !_busy && targetReady && DetailVersionBox.SelectedItem != null;
+            if (ProjectPageButton != null)
+                ProjectPageButton.IsEnabled = _detail != null || _cfDetail != null;
+        }
+
         // ---------------------------------------------------------------- 分类
 
         private void CategoryList_SelectionChanged(object sender, SelectionChangedEventArgs e)
         {
-            if (CategoryList == null || VanillaPanel == null) return;
+            if (CategoryList == null || VanillaPanel == null || ActionButton == null) return;
             _category = (CategoryList.SelectedItem as ListBoxItem)?.Tag as string ?? "vanilla";
-
-            VanillaPanel.Visibility = _category == "vanilla" ? Visibility.Visible : Visibility.Collapsed;
-            ComingPanel.Visibility = _category == "vanilla" ? Visibility.Collapsed : Visibility.Visible;
-
-            ActionButton.Content = "下载并安装";
-            if (ImportPackButton != null)
-                ImportPackButton.Visibility = _category == "modpack" ? Visibility.Visible : Visibility.Collapsed;
-
-            if (_manifestReady && _category == "vanilla") FillVanilla();
-
-            if (_category == "vanilla")
-            {
-                DownloadHint.Text = "选游戏版本，再选加载器，一次装好";
-                return;
-            }
-
-            ApplyCategoryLayout();
-            ComingTitle.Text = Names.TryGetValue(_category, out var name) ? name : "该分类";
-            ComingDesc.Text = _category == "modpack"
-                ? "搜 Modrinth / CurseForge 整合包，或点「导入整合包…」选本地的 .mrpack / zip（含 overrides 与模组清单）。"
-                : "从多个来源合并搜索，下载到对应的游戏目录子文件夹（mods / resourcepacks / shaderpacks / datapacks）；可按住 Ctrl 多选，前置依赖自动补齐。";
-            SearchList.ItemsSource = null;
-            _rows = new List<ResourceRow>();
-            HideDetail();
+            bool vanilla = _category == "vanilla";
+            VanillaPanel.Visibility = vanilla ? Visibility.Visible : Visibility.Collapsed;
+            ResourcePanel.Visibility = IsResourceCategory ? Visibility.Visible : Visibility.Collapsed;
+            JavaPanel.Visibility = _category == "java" ? Visibility.Visible : Visibility.Collapsed;
+            GameTargetRow.Visibility = vanilla ? Visibility.Visible : Visibility.Collapsed;
             TaskText.Text = "";
-            UpdateTargetHint();
-        }
-
-        /// <summary>按分类决定「游戏版本 / 加载器」两个下拉要不要出现。</summary>
-        private void ApplyCategoryLayout()
-        {
-            bool needVersion = ResourceCatalog.NeedsGameVersion(_category);
-            bool needLoader = ResourceCatalog.NeedsLoader(_category);
-
-            if (GameLabel != null) GameLabel.Visibility = needVersion ? Visibility.Visible : Visibility.Collapsed;
-            if (ResourceGameBox != null) ResourceGameBox.Visibility = needVersion ? Visibility.Visible : Visibility.Collapsed;
-            if (ModLoaderLabel != null) ModLoaderLabel.Visibility = needLoader ? Visibility.Visible : Visibility.Collapsed;
-            if (ModLoaderBox != null) ModLoaderBox.Visibility = needLoader ? Visibility.Visible : Visibility.Collapsed;
-
-            if (FilterHint == null) return;
-            if (_category == "vanilla")
+            if (_category == "java")
             {
-                FilterHint.Visibility = Visibility.Collapsed;
-                return;
+                _ = RefreshJavaAsync();
             }
-            FilterHint.Visibility = Visibility.Visible;
-            FilterHint.Text = needVersion
-                ? "Mod 需要选游戏版本 + 加载器：只列出该组合下真实可用的文件。"
-                : "这类资源不用选游戏版本：直接列出全部可用项，下载时用资源自带的目标版本。";
+            ImportPackButton.Visibility = PackDirectoryBox.Visibility = _category == "modpack" ? Visibility.Visible : Visibility.Collapsed;
+            ResourceLoaderBox.Visibility = _category == "mod" ? Visibility.Visible : Visibility.Collapsed;
+            ResetSearch();
+            RefreshTarget();
+            if (vanilla)
+                TaskText.Text = _manifestReady ? $"共 {RemoteList.Items.Count} 个版本" : ManifestMessage.Text;
+            Motion.Enter(vanilla ? (FrameworkElement)VanillaPanel : IsResourceCategory ? ResourcePanel : JavaPanel);
         }
 
-        /// <summary>底部提示：这批文件会落到哪个目录。</summary>
-        private void UpdateTargetHint()
+        private void ResourceFilter_Changed(object sender, SelectionChangedEventArgs e)
         {
-            if (TaskText == null || _category == "vanilla") return;
-            string mcDir = (TargetDirBox.SelectedItem as GameDirEntry)?.Path ?? GameDirProvider?.Invoke();
-            if (string.IsNullOrEmpty(mcDir)) return;
-            bool isolation = IsolationProvider?.Invoke() ?? false;
-            string version = SelectedVersionProvider?.Invoke();
-            string dir = ModInstaller.TargetDir(mcDir, _category, isolation, version);
-            if (isolation && string.IsNullOrEmpty(version))
-                TaskText.Text = "版本隔离开着但没选版本：会装到 " + dir + "（先回主页选个版本更稳）";
-            else
-                TaskText.Text = "安装目标：" + dir;
+            if (!_fillingFilters && IsResourceCategory) ResetSearch();
         }
 
-        // ---------------------------------------------------------------- 搜索
-
-        private static readonly Dictionary<string, string> ProjectTypes = new Dictionary<string, string>
+        public void RefreshResourceSearch()
         {
-            { "modpack", "modpack" }, { "mod", "mod" }, { "resourcepack", "resourcepack" },
-            { "shader", "shader" }, { "datapack", "datapack" }
-        };
-
-        private string CurrentProjectType
-        {
-            get { return ProjectTypes.ContainsKey(_category) ? ProjectTypes[_category] : null; }
+            if (IsResourceCategory) ResetSearch();
         }
 
-        private string CurrentLoaderName
+        private void ResetSearch(int delay = 1)
         {
-            get
-            {
-                var option = LoaderKindBox.SelectedItem as LoaderOption;
-                if (option == null) return null;
-                switch (option.Kind)
-                {
-                    case LoaderKind.Fabric: return "fabric";
-                    case LoaderKind.Forge: return "forge";
-                    case LoaderKind.NeoForge: return "neoforge";
-                    default: return null;
-                }
-            }
-        }
-
-        private string SelectedModLoader
-        {
-            get { return (ModLoaderBox.SelectedItem as ModLoaderOption)?.Key; }
-        }
-
-        private void SearchBox_KeyDown(object sender, System.Windows.Input.KeyEventArgs e)
-        {
-            if (e.Key == System.Windows.Input.Key.Enter) Search_Click(sender, e);
-        }
-
-        private class SearchOutcome
-        {
-            public List<ResourceRow> Rows = new List<ResourceRow>();
-            public readonly List<string> Notes = new List<string>();
-        }
-
-        private async void Search_Click(object sender, RoutedEventArgs e)
-        {
-            string type = CurrentProjectType;
-            if (string.IsNullOrEmpty(type)) return;
-
-            string query = (SearchBox.Text ?? "").Trim();
-            string source = SourceBox.SelectedItem as string ?? ResourceCatalog.SourceAll;
-            bool needVersion = ResourceCatalog.NeedsGameVersion(_category);
-            string game = needVersion ? ResourceGameBox.SelectedItem as string : null;
-            string loader = needVersion ? SelectedModLoader : null;
-            string key = CurseForgeKeyProvider?.Invoke();
-
-            SearchList.ItemsSource = null;
-            _rows = new List<ResourceRow>();
+            if (SearchFooter == null) return;
+            _searchDelay.Stop();
+            var previous = _pageRequest;
+            _pageRequest = null;
+            previous?.Cancel();
+            _nextOffset = null;
+            _pageFailed = false;
+            _resultIds.Clear();
+            _searchResults.Clear();
             HideDetail();
-            TaskText.Text = "正在搜索 " + source + "…";
-            AppLog.Info($"搜索开始：{source} / {type} / {game ?? "不限版本"} / {loader ?? "不限加载器"} / 关键词「{query}」");
+            SearchEmpty.Visibility = Visibility.Visible;
+            SearchFooter.Text = "";
+            RetrySearchPage.Visibility = Visibility.Collapsed;
+            if (!IsResourceCategory) return;
 
+            string name = Names[_category];
+            string source = SourceBox.SelectedItem as string ?? "Modrinth";
+
+            ResourceTitle.Text = "查找" + name;
+            ResourceDescription.Text = _category == "modpack" ? "可直接搜索整合包，或导入本地 .mrpack 和 .zip 文件。"
+                : "点击项目，在右侧选择安装目标和资源版本。";
+            SearchPrompt.Text = "正在搜索 " + source + "…";
+            UpdateTargetHint();
+            QueueSearch(delay);
+        }
+
+        private void QueueSearch(int delay = 1)
+        {
+            _nextOffset = 0;
+            _searchDelay.Stop();
+            _searchDelay.Interval = TimeSpan.FromMilliseconds(delay);
+            _searchDelay.Start();
+        }
+
+        private void TargetDir_Changed(object sender, SelectionChangedEventArgs e) => UpdateActionState();
+
+        private GameVersion DetailInstance => DetailInstanceBox?.SelectedItem as GameVersion;
+        private bool _fillingInstances;
+
+        private void DetailInstance_Changed(object sender, SelectionChangedEventArgs e)
+        {
+            if (_fillingInstances || DetailTargetHint == null) return;
+            if (_category == "datapack") RefreshWorldTargets();
+            else UpdateTargetHint();
+            if (_detail != null) FillModrinthVersions(_detail);
+            if (_cfDetail != null) _ = FillCurseForgeVersionsAsync(_cfDetail);
+            UpdateActionState();
+        }
+
+        private void DataWorld_Changed(object sender, SelectionChangedEventArgs e)
+        {
+            if (DataWorldBox.SelectedValue is string world) _preferredDataWorld = world;
+            UpdateTargetHint();
+            UpdateActionState();
+        }
+
+        public void RefreshTarget()
+        {
+            if (DetailInstanceBox == null || DataWorldTarget == null) return;
+            DataWorldTarget.Visibility = _category == "datapack" ? Visibility.Visible : Visibility.Collapsed;
+            DetailInstanceTarget.Visibility = _category == "modpack" ? Visibility.Collapsed : Visibility.Visible;
+            var keep = DetailInstance ?? SelectedInstanceProvider?.Invoke();
+            var instances = InstancesProvider?.Invoke();
+            if (!ReferenceEquals(instances, DetailInstanceBox.ItemsSource))
+            {
+                _fillingInstances = true;
+                try
+                {
+                    DetailInstanceBox.ItemsSource = instances;
+                    DetailInstanceBox.SelectedItem = instances?.FirstOrDefault(v => v.Id == keep?.Id &&
+                        string.Equals(v.Root, keep.Root, StringComparison.OrdinalIgnoreCase))
+                        ?? instances?.FirstOrDefault();
+                }
+                finally
+                {
+                    _fillingInstances = false;
+                }
+                if (DetailPanel.Visibility == Visibility.Visible) DetailInstance_Changed(this, null);
+            }
+            UpdateTargetHint();
+            UpdateActionState();
+        }
+
+        private async void RefreshWorldTargets(string preferred = null)
+        {
+            int generation = ++_worldGeneration;
+            var instance = DetailInstance;
+            string instanceDir = instance == null ? null : InstanceExporter.InstanceDir(instance.Root, instance.Id,
+                IsolationProvider?.Invoke(instance) ?? false);
+            string keep = preferred ?? _preferredDataWorld;
+            DataWorldBox.ItemsSource = null;
+            UpdateTargetHint();
+            UpdateActionState();
             try
             {
-                int generation = ++_searchGeneration;
-                SearchOutcome outcome = await Task.Run(
-                    () => SearchAndMerge(query, type, game, loader, source, key));
-                if (generation != _searchGeneration) return;
-
-                _rows = outcome.Rows;
-                BindRows();
-                string text = DescribeRows(outcome, game, loader, needVersion);
-                TaskText.Text = text;
-                AppLog.Info("搜索得到 " + _rows.Count + " 条 · " + text);
-
-                // 组合筛选 / 版本区间要逐个查文件列表，慢；先给出结果再后台补全，界面不空着
-                Task<List<ResourceRow>> refineTask = Task.Run(() =>
-                {
-                    var stats = ProbeStats(_rows, game, loader, key);
-                    var all = _rows.SelectMany(r => r.Entries).ToList();
-                    foreach (ResourceEntry entry in all) ApplyStats(entry, stats);
-                    List<ResourceRow> merged = ResourceCatalog.Merge(all);
-                    if (needVersion)
-                        merged = ResourceCatalog.FilterByFileCount(merged, game, loader, entry => entry.VersionCount);
-                    return ResourceCatalog.FilterBySource(merged, source);
-                });
-
-                // 精筛只是锦上添花：超时就保留首轮结果，绝不把界面挂在「搜索中」
-                Task finished = await Task.WhenAny(refineTask, Task.Delay(15000));
-                if (finished != refineTask)
-                {
-                    AppLog.Warn("按真实文件精筛超时，沿用首轮结果");
-                    return;
-                }
-                if (refineTask.IsFaulted)
-                {
-                    AppLog.Warn("按真实文件精筛失败：" + refineTask.Exception?.GetBaseException().Message);
-                    return;
-                }
-
-                List<ResourceRow> refined = await refineTask;
-                if (generation != _searchGeneration) return;
-                _rows = refined;
-                BindRows();
-                TaskText.Text = DescribeRows(outcome, game, loader, needVersion) + " · 支持版本已按真实文件补全";
-                AppLog.Info("按真实文件精筛后 " + _rows.Count + " 条");
+                var worlds = await Task.Run(() => InstanceResources.Worlds(instanceDir));
+                if (generation != _worldGeneration || _category != "datapack") return;
+                DataWorldBox.ItemsSource = worlds;
+                DataWorldBox.SelectedItem = worlds.FirstOrDefault(w => w.Path == keep) ??
+                    (worlds.Count == 1 ? worlds[0] : null);
+                UpdateTargetHint();
+                UpdateActionState();
             }
             catch (Exception ex)
             {
-                Report?.Invoke("搜索失败：" + ex.Message, true);
+                if (generation == _worldGeneration && _category == "datapack")
+                    DetailTargetHint.Text = "无法读取世界：" + ex.Message;
             }
         }
 
-        private void BindRows()
+        private string ResourceDirectory(GameVersion instance)
         {
-            SearchList.ItemsSource = null;
-            SearchList.ItemsSource = _rows;
-            if (_rows.Count > 0) SearchList.SelectedIndex = 0;
+            if (instance == null) return null;
+            bool isolation = IsolationProvider?.Invoke(instance) ?? false;
+            if (_category != "datapack") return ModInstaller.TargetDir(instance.Root, _category, isolation, instance.Id);
+            return InstanceResources.DirectoryFor(InstanceExporter.InstanceDir(instance.Root, instance.Id, isolation),
+                _category, DataWorldBox.SelectedItem as InstanceResources.Entry);
         }
 
-        private string DescribeRows(SearchOutcome outcome, string game, string loader, bool needVersion)
+        public void UpdateTargetHint()
         {
-            string text = $"{_rows.Count} 条结果";
-            if (needVersion) text += $" · {game ?? "不限版本"} / {loader ?? "不限加载器"}";
-            int merged = _rows.Count(r => r.IsMerged);
-            if (merged > 0) text += $" · {merged} 条合并了多来源";
-            if (outcome.Notes.Count > 0) text += " · " + string.Join("；", outcome.Notes);
-            return text;
+            if (DetailTargetHint == null || !IsResourceCategory) return;
+            string dir = ResourceDirectory(DetailInstance);
+            DetailTargetHint.Text = _category == "modpack" ? "安装后会创建新实例。"
+                : DetailInstance == null ? "请先安装一个游戏实例。"
+                : dir == null ? "请选择实例中的一个世界。" : dir;
         }
 
-        private class EntryStats
+        // ---------------------------------------------------------------- 资源搜索
+
+        private string CurrentProjectType => _category == "vanilla" ? null : _category;
+
+        private string CurrentLoaderName => _category == "mod" && ResourceLoaderBox.SelectedItem is string name
+            && name != AnyLoader ? name.ToLowerInvariant() : null;
+
+        private void SearchBox_KeyDown(object sender, System.Windows.Input.KeyEventArgs e)
         {
-            public int Count;
-            public readonly List<string> Games = new List<string>();
-            public readonly List<string> Loaders = new List<string>();
+            if (e.Key != System.Windows.Input.Key.Enter) return;
+            e.Handled = true;
+            Search_Click(sender, e);
         }
 
-        /// <summary>并发探测每个条目的文件数 + 声明的游戏版本 / 加载器（最多 12 个，并发 4）。</summary>
-        private static Dictionary<string, EntryStats> ProbeStats(IEnumerable<ResourceRow> rows, string game,
-            string loader, string key)
+        private void SearchBox_TextChanged(object sender, TextChangedEventArgs e)
         {
-            var map = new Dictionary<string, EntryStats>(StringComparer.OrdinalIgnoreCase);
-            var entries = rows.SelectMany(r => r.Entries).Take(6).ToList();
-            var results = new EntryStats[entries.Count];
-            System.Threading.Tasks.Parallel.For(0, entries.Count,
-                new System.Threading.Tasks.ParallelOptions { MaxDegreeOfParallelism = 4 },
-                i => results[i] = ProbeOne(entries[i], game, loader, key));
-            for (int i = 0; i < entries.Count; i++) map[KeyOf(entries[i])] = results[i];
-            return map;
+            if (_category != "vanilla") ResetSearch(230);
         }
 
-        private static EntryStats ProbeOne(ResourceEntry entry, string game, string loader, string key)
+        private void Search_Click(object sender, RoutedEventArgs e) => ResetSearch();
+
+        private void RetrySearchPage_Click(object sender, RoutedEventArgs e) => _ = LoadSearchPageAsync();
+
+        private void SearchList_ScrollChanged(object sender, ScrollChangedEventArgs e)
         {
-            var stats = new EntryStats();
-            try
+            if (e.VerticalChange > 0 && e.ExtentHeight - e.ViewportHeight - e.VerticalOffset <= 150 && !_pageFailed)
+                _ = LoadSearchPageAsync();
+        }
+
+        private void SearchList_MouseWheel(object sender, System.Windows.Input.MouseWheelEventArgs e)
+        {
+            if (e.Delta < 0 && !_pageFailed &&
+                SearchList.Template.FindName("ListScroll", SearchList) is ScrollViewer viewer &&
+                viewer.ScrollableHeight - viewer.VerticalOffset <= 8)
+                _ = LoadSearchPageAsync();
+        }
+
+        private async Task LoadSearchPageAsync()
+        {
+            if (!_nextOffset.HasValue || _pageRequest != null || !IsVisible) return;
+            string type = CurrentProjectType;
+            if (string.IsNullOrEmpty(type)) return;
+
+            int offset = _nextOffset.Value;
+            string query = ZhNames.SearchTerm(SearchBox.Text.Trim());
+            string game = ResourceGame;
+            string loader = CurrentLoaderName;
+            string source = SourceBox.SelectedItem as string ?? "Modrinth";
+
+            using (var request = new CancellationTokenSource(TimeSpan.FromSeconds(12)))
             {
-                if (entry.Source == ResourceCatalog.SourceModrinth)
-                {
-                    // 只按加载器拉全量版本：既能算出真实区间，又能核对目标游戏版本下有没有文件
-                    var versions = Modrinth.ListVersions(entry.Id, null, loader);
-                    foreach (ModVersion version in versions)
-                    {
-                        var games = (version.GameVersions ?? "")
-                            .Split(new[] { ',' }, StringSplitOptions.RemoveEmptyEntries)
-                            .Select(g => g.Trim()).ToList();
-                        foreach (string g in games) stats.Games.Add(g);
-                        foreach (string l in (version.Loaders ?? "").Split(new[] { ',' }, StringSplitOptions.RemoveEmptyEntries))
-                            stats.Loaders.Add(l.Trim());
-
-                        if (string.IsNullOrEmpty(game) || games.Contains(game)) stats.Count++;
-                    }
-                    return stats;
-                }
-
-                int id;
-                if (!int.TryParse(entry.Id, out id)) return stats;
-                var files = CurseForge.ListFiles(key, id, null, loader);
-                CurseForge.CacheFiles(id, files);
-                foreach (CurseForge.CfFile file in files)
-                {
-                    stats.Games.AddRange(file.GameVersions);
-                    stats.Loaders.AddRange(file.Loaders);
-                    if (string.IsNullOrEmpty(game) || file.GameVersions.Contains(game)) stats.Count++;
-                }
-                return stats;
-            }
-            catch
-            {
-                stats.Count = Math.Max(1, entry.VersionCount);
-                return stats;
-            }
-        }
-
-        private static void ApplyStats(ResourceEntry entry, Dictionary<string, EntryStats> stats)
-        {
-            EntryStats found;
-            if (!stats.TryGetValue(KeyOf(entry), out found) || found == null) return;
-            entry.VersionCount = found.Count;
-            if (found.Games.Count > 0)
-            {
-                entry.GameVersions.Clear();
-                entry.GameVersions.AddRange(ResourceCatalog.CleanVersions(found.Games));
-            }
-            if (found.Loaders.Count > 0)
-            {
-                entry.Loaders.Clear();
-                entry.Loaders.AddRange(found.Loaders.Distinct(StringComparer.OrdinalIgnoreCase));
-            }
-        }
-
-        private static string KeyOf(ResourceEntry entry)
-        {
-            return entry == null ? "" : (entry.Source ?? "") + ":" + (entry.Id ?? "");
-        }
-
-        private static int LookupCount(Dictionary<string, int> counts, ResourceEntry entry)
-        {
-            int value;
-            return counts.TryGetValue(KeyOf(entry), out value) ? value : Math.Max(1, entry.VersionCount);
-        }
-
-        /// <summary>查多个来源、按同名合并、按来源筛选，再按「真实文件数」过滤。</summary>
-        private SearchOutcome SearchAndMerge(string query, string type, string game, string loader,
-            string source, string key)
-        {
-            var outcome = new SearchOutcome();
-            var entries = new List<ResourceEntry>();
-
-            bool wantModrinth = source != ResourceCatalog.SourceCurseForge;
-            bool wantCurseForge = source != ResourceCatalog.SourceModrinth;
-
-            if (wantModrinth)
-            {
+                _pageRequest = request;
+                _pageFailed = false;
+                RetrySearchPage.Visibility = Visibility.Collapsed;
+                SearchFooter.Text = offset == 0 ? "正在加载首批结果…" : "正在加载更多…";
                 try
                 {
-                    entries.AddRange(ModrinthEntries(query, type, game, loader));
+                    if (source == "CurseForge")
+                    {
+                        var page = await CurseForge.SearchPageAsync(CurseForgeKeyProvider?.Invoke(), query,
+                            type, game, loader, offset, SearchPageSize, request.Token);
+                        if (_pageRequest != request) return;
+                        AppendResults(page, item => item.Id.ToString());
+                    }
+                    else
+                    {
+                        var page = await Modrinth.SearchPageAsync(query, type, game, loader, offset,
+                            SearchPageSize, request.Token);
+                        if (_pageRequest != request) return;
+                        AppendResults(page, item => item.Id);
+                    }
+
+                    SearchEmpty.Visibility = _searchResults.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
+                    SearchPrompt.Text = "没有匹配的资源，试试其他关键词或版本。";
+                    SearchFooter.Text = $"已加载 {_searchResults.Count} 项" +
+                        (_nextOffset.HasValue ? " · 下滑加载更多" : " · 已到底");
                 }
                 catch (Exception ex)
                 {
-                    outcome.Notes.Add("Modrinth 查询失败：" + ex.Message);
+                    if (_pageRequest != request) return;
+                    _pageFailed = true;
+                    SearchPrompt.Text = "搜索失败，请检查下载源后重试。";
+                    SearchFooter.Text = ex is OperationCanceledException ? "请求超时，请重试。" : ex.Message;
+                    RetrySearchPage.Visibility = Visibility.Visible;
                 }
-            }
-
-            if (wantCurseForge)
-            {
-                if (string.IsNullOrWhiteSpace(key))
+                finally
                 {
-                    outcome.Notes.Add("CurseForge 没有 API Key，已跳过");
+                    if (_pageRequest == request) _pageRequest = null;
                 }
-                else
-                {
-                    try
-                    {
-                        entries.AddRange(CurseForgeEntries(key, query, type, game, loader));
-                    }
-                    catch (Exception ex)
-                    {
-                        outcome.Notes.Add("CurseForge 查询失败：" + ex.Message);
-                    }
-                }
-            }
-
-            foreach (ResourceEntry entry in entries)
-            {
-                try
-                {
-                    entry.NameZh = ZhNames.NameOf(entry.Slug, entry.Name);
-                }
-                catch
-                {
-                }
-            }
-
-            List<ResourceRow> rows = ResourceCatalog.FilterBySource(ResourceCatalog.Merge(entries), source);
-            if (ResourceCatalog.NeedsGameVersion(type) && (!string.IsNullOrEmpty(game) || !string.IsNullOrEmpty(loader)))
-            {
-                rows = ResourceCatalog.FilterByFileCount(rows, game, loader,
-                    entry => ProbeFileCount(entry, game, loader, key));
-            }
-            outcome.Rows = rows;
-            return outcome;
-        }
-
-        private static IEnumerable<ResourceEntry> ModrinthEntries(string query, string type, string game,
-            string loader)
-        {
-            foreach (ModrinthProject p in Modrinth.Search(query, type, game, loader))
-            {
-                var entry = new ResourceEntry
-                {
-                    Source = ResourceCatalog.SourceModrinth,
-                    Id = p.Id,
-                    Slug = p.Slug,
-                    Name = p.Title,
-                    Desc = p.Description,
-                    Author = p.Author,
-                    IconUrl = p.IconUrl,
-                    Category = type,
-                    Downloads = p.Downloads
-                };
-                // 搜索结果自带版本列表，不用再打一次 /version
-                entry.GameVersions.AddRange(ResourceCatalog.CleanVersions(p.Versions));
-                entry.Loaders.AddRange(p.Loaders);
-                yield return entry;
             }
         }
 
-        private static IEnumerable<ResourceEntry> CurseForgeEntries(string key, string query, string type,
-            string game, string loader)
+        private void AppendResults<T>(ResourcePage<T> page, Func<T, string> getId)
         {
-            foreach (CurseForge.CfProject p in CurseForge.Search(key, query, type, game, loader))
+            _nextOffset = page.NextOffset;
+            foreach (T item in page.Items)
             {
-                yield return new ResourceEntry
-                {
-                    Source = ResourceCatalog.SourceCurseForge,
-                    Id = p.Id.ToString(),
-                    Slug = p.Id.ToString(),
-                    Name = p.Name,
-                    Desc = p.Summary,
-                    Author = p.Author,
-                    Category = type,
-                    Downloads = p.Downloads
-                };
-            }
-        }
-
-        /// <summary>这个条目在该组合下到底有几个文件；异常按 1 算（宁可多列，不误删）。</summary>
-        private static int ProbeFileCount(ResourceEntry entry, string game, string loader, string key)
-        {
-            try
-            {
-                if (entry.Source == ResourceCatalog.SourceModrinth)
-                    return Modrinth.ListVersions(entry.Id, game, loader).Count;
-
-                int id;
-                if (!int.TryParse(entry.Id, out id)) return 1;
-                var files = CurseForge.ListFiles(key, id, game, loader);
-                CurseForge.CacheFiles(id, files);
-                return files.Count;
-            }
-            catch
-            {
-                return 1;
+                if (_resultIds.Add(getId(item))) _searchResults.Add(item);
             }
         }
 
         // ------------------------------------------------------------ 项目详情
 
+        private ModrinthDetail _detail;
+        private CurseForge.CfProject _cfDetail;
+        private int _fileGeneration;
+        private int _detailGeneration;
+
         private async void SearchList_SelectionChanged(object sender, SelectionChangedEventArgs e)
         {
-            var row = SearchList?.SelectedItem as ResourceRow;
-            if (row == null)
+            UpdateActionState();
+            if (SearchList?.SelectedItem is ModrinthProject project)
+                await LoadDetailAsync(project);
+            else if (SearchList?.SelectedItem is CurseForge.CfProject cfProject)
             {
-                HideDetail();
-                return;
+                OpenDetail(cfProject.DisplayName, cfProject.DisplayDescription, cfProject.DownloadsText, cfProject.IconUrl);
+                _cfDetail = cfProject;
+                DetailAuthor.Text = cfProject.Author;
+                await FillCurseForgeVersionsAsync(cfProject);
             }
-            _detailEntries = row.Entries.ToList();
-            FillDetailSources(row);
-            await LoadEntryDetailAsync(row.Entries[0]);
+            else HideDetail();
         }
 
-        /// <summary>同名资源合并后的来源切换器（多余来源才显示）。</summary>
-        private void FillDetailSources(ResourceRow row)
-        {
-            if (DetailSourceBox == null) return;
-            _suppressDetailSource = true;
-            if (row.Entries.Count > 1)
-            {
-                DetailSourceBox.ItemsSource = row.Entries.ToList();
-                DetailSourceBox.SelectedIndex = 0;
-                DetailSourceBox.Visibility = Visibility.Visible;
-            }
-            else
-            {
-                DetailSourceBox.ItemsSource = null;
-                DetailSourceBox.Visibility = Visibility.Collapsed;
-            }
-            _suppressDetailSource = false;
-        }
-
-        private async void DetailSourceBox_SelectionChanged(object sender, SelectionChangedEventArgs e)
-        {
-            if (_suppressDetailSource) return;
-            var entry = DetailSourceBox.SelectedItem as ResourceEntry;
-            if (entry == null) return;
-            await LoadEntryDetailAsync(entry);
-        }
-
-        /// <summary>调试：跳过搜索直接把某个 Modrinth 项目塞进详情面板（截图用）。</summary>
+        /// <summary>调试：跳过搜索直接把某个项目塞进详情面板（截图用）。</summary>
         public void ShowDetailProbe(string projectId)
         {
             if (string.IsNullOrEmpty(projectId)) return;
-            var probe = new ResourceEntry
-            {
-                Source = ResourceCatalog.SourceModrinth,
-                Id = projectId,
-                Slug = projectId,
-                Name = projectId,
-                Category = _category
-            };
-            _detailEntries = new List<ResourceEntry> { probe };
-            var ignored = LoadEntryDetailAsync(probe);
+            var probe = new ModrinthProject { Id = projectId, Title = projectId, Description = "加载中…" };
+            _ = LoadDetailAsync(probe);
         }
 
         private void HideDetail()
         {
             _detail = null;
-            _detailEntry = null;
-            _detailRequest = null;
-            if (DetailPanel != null) DetailPanel.Visibility = Visibility.Collapsed;
+            _cfDetail = null;
+            ++_detailGeneration;
+            ++_fileGeneration;
+            if (DetailPanel != null)
+            {
+                Motion.StopEnter(DetailPanel);
+                DetailPanel.Visibility = Visibility.Collapsed;
+                DetailColumn.MinWidth = 0;
+                DetailColumn.Width = new GridLength(0);
+            }
+            UpdateActionState();
         }
 
-        private async Task LoadEntryDetailAsync(ResourceEntry entry)
+        private void CloseDetail_Click(object sender, RoutedEventArgs e)
         {
-            if (DetailPanel == null || entry == null) return;
+            if (SearchList.SelectedItem != null) SearchList.UnselectAll();
+            else HideDetail();
+            SearchList.Focus();
+        }
 
-            _detailEntry = entry;
+        private void OpenDetail(string name, string description, string downloads, string icon)
+        {
+            ++_detailGeneration;
+            ++_fileGeneration;
+            DetailScroll.ScrollToTop();
             _detail = null;
-            _detailRequest = entry.Source + ":" + entry.Id;
+            _cfDetail = null;
+            bool opening = DetailPanel.Visibility != Visibility.Visible;
+            DetailColumn.Width = new GridLength(9, GridUnitType.Star);
+            DetailColumn.MinWidth = 314;
             DetailPanel.Visibility = Visibility.Visible;
-            DetailTitle.Text = entry.Title;
-            DetailAuthor.Text = (string.IsNullOrEmpty(entry.Author) ? "作者未知" : "by " + entry.Author) +
-                                "  ·  " + entry.Source;
-            DetailStats.Text = entry.DownloadsText + " 次下载" +
-                               (entry.VersionCount > 0 ? "  ·  " + entry.VersionCount + " 个文件" : "");
-            DetailDesc.Text = entry.Desc;
-            DetailTags.Text = ResourceCatalog.CategoryText(entry.Category);
-            DetailLoaders.Text = "加载器：" +
-                                 (entry.Loaders.Count == 0 ? "—" : ResourceCatalog.LoaderLabel(entry.Loaders));
-            DetailVersions.Text = "支持版本：" + ResourceCatalog.VersionRange(entry.GameVersions, null);
+            if (opening) Motion.Enter(DetailPanel, x: 12, y: 0, duration: 185);
+            DetailTitle.Text = name;
+            DetailAuthor.Text = "加载中…";
+            DetailDesc.Text = description;
+            DetailStats.Text = downloads + " 次下载";
+            DetailTags.Text = "";
+            DetailLoaders.Text = "";
+            DetailVersions.Text = "";
             DetailLatest.Text = "";
             DetailLinks.Text = "";
-            DetailStatus.Text = "";
-            DetailIcon.Source = null;
+            DetailStatus.Text = "正在获取项目详情…";
+            SearchThumbnail.SetUrl(DetailIcon, icon);
             DetailVersionBox.ItemsSource = null;
-            DetailVersionBox.DisplayMemberPath = null;
             DetailVersionInfo.Text = "";
+            RefreshTarget();
+            if (_category == "datapack") RefreshWorldTargets();
+            UpdateActionState();
 
-            if (entry.Source == ResourceCatalog.SourceCurseForge)
-            {
-                await LoadCurseForgeDetailAsync(entry);
-                return;
-            }
+        }
 
-            DetailStatus.Text = "GET /v2/project/" + entry.Id;
+        private async Task LoadDetailAsync(ModrinthProject project)
+        {
+            if (DetailPanel == null || project == null) return;
+            OpenDetail(project.DisplayName, project.DisplayDescription, project.DownloadsText, project.IconUrl);
+            int generation = _detailGeneration;
+
             try
             {
-                var detail = await ModrinthDetails.GetAsync(entry.Id);
-                if (!string.Equals(_detailRequest, entry.Source + ":" + entry.Id, StringComparison.OrdinalIgnoreCase)) return;
+                await Task.Delay(125);
+                if (generation != _detailGeneration) return;
+                var detail = await ModrinthDetails.GetAsync(project.Id);
+                if (generation != _detailGeneration) return;
                 if (detail == null)
                 {
                     DetailStatus.Text = "没取到项目详情。";
@@ -797,226 +826,171 @@ namespace XCraft.Views
             }
             catch (Exception ex)
             {
-                if (!string.Equals(_detailRequest, entry.Source + ":" + entry.Id, StringComparison.OrdinalIgnoreCase)) return;
+                if (generation != _detailGeneration) return;
                 DetailStatus.Text = "取详情失败：" + ex.Message;
-            }
-        }
-
-        private async Task LoadCurseForgeDetailAsync(ResourceEntry entry)
-        {
-            int id;
-            if (!int.TryParse(entry.Id, out id))
-            {
-                DetailStatus.Text = "项目 id 无效。";
-                return;
-            }
-            string key = CurseForgeKeyProvider?.Invoke();
-            if (string.IsNullOrWhiteSpace(key))
-            {
-                DetailStatus.Text = "没配 CurseForge API Key：只能看摘要，下载请到项目页。";
-                return;
-            }
-
-            string want = _detailRequest;
-            DetailStatus.Text = "CurseForge 项目 " + id + "，正在取文件列表…";
-            try
-            {
-                string game = ResourceCatalog.NeedsGameVersion(_category) ? ResourceGameBox.SelectedItem as string : null;
-                string loader = ResourceCatalog.NeedsGameVersion(_category) ? SelectedModLoader : null;
-                var files = await Task.Run(() => CurseForge.ListFiles(key, id, game, loader));
-                if (!string.Equals(want, _detailRequest, StringComparison.OrdinalIgnoreCase)) return;
-
-                CurseForge.CacheFiles(id, files);
-                DetailVersionBox.DisplayMemberPath = null;
-                DetailVersionBox.ItemsSource = files;
-                if (files.Count > 0) DetailVersionBox.SelectedIndex = 0;
-                DetailStatus.Text = files.Count > 0
-                    ? "CurseForge · 可选 " + files.Count + " 个文件"
-                    : "CurseForge 没返回文件（可能只支持作者站内下载）。";
-            }
-            catch (Exception ex)
-            {
-                if (!string.Equals(want, _detailRequest, StringComparison.OrdinalIgnoreCase)) return;
-                DetailStatus.Text = "取文件列表失败：" + ex.Message;
             }
         }
 
         private void ApplyDetail(ModrinthDetail detail)
         {
-            DetailTitle.Text = string.IsNullOrEmpty(_detailEntry?.NameZh) ? detail.Title : _detailEntry.NameZh;
+            DetailTitle.Text = ZhNames.DisplayName(detail.Slug, detail.Title);
             DetailAuthor.Text = detail.AuthorText + "  ·  " + detail.TypeText;
             DetailStats.Text = detail.DownloadsText + " 次下载  ·  " + detail.FollowersText;
-            DetailDesc.Text = detail.Description;
+            DetailDesc.Text = ZhNames.Lookup(detail.Slug, detail.Title)?.DescZh ?? detail.Description;
             DetailTags.Text = detail.TagsText;
             DetailLoaders.Text = "加载器：" + detail.LoadersText;
             DetailVersions.Text = "游戏版本：" + detail.GameVersionsText;
             DetailLatest.Text = detail.LatestText + "  ·  " + detail.VersionsText;
             DetailLinks.Text = detail.LinksText;
 
-            bool needVersion = ResourceCatalog.NeedsGameVersion(_category);
-            string game = needVersion ? ResourceGameBox.SelectedItem as string : null;
-            string loader = needVersion ? SelectedModLoader : null;
-            var versions = ModrinthDetails.FilterVersions(detail.Versions, game, loader);
-            DetailVersionBox.DisplayMemberPath = "VersionNumber";
-            DetailVersionBox.ItemsSource = versions;
-            if (versions.Count > 0)
-            {
-                DetailVersionBox.SelectedIndex = 0;
-                DetailStatus.Text = "缓存 10 分钟 · 可选 " + versions.Count + " 个版本";
-            }
-            else
-            {
-                DetailStatus.Text = "没有适配当前筛选的版本，下载时按最新版走。";
-            }
-
-            LoadIconAsync(detail.IconUrl);
+            FillModrinthVersions(detail);
+            if (!string.IsNullOrEmpty(detail.IconUrl)) SearchThumbnail.SetUrl(DetailIcon, detail.IconUrl);
         }
 
-        private async void LoadIconAsync(string url)
+        private string DetailGame => _category == "modpack" ? ResourceGame : DetailInstance?.MinecraftVersion;
+        private string DetailLoader => _category == "mod" ? DetailInstance?.Loader : null;
+        private bool MissingModLoader => _category == "mod" && DetailInstance != null && string.IsNullOrEmpty(DetailLoader);
+
+        private void FillModrinthVersions(ModrinthDetail detail)
         {
-            if (string.IsNullOrEmpty(url) || DetailIcon == null) return;
-            string want = _detailRequest;
+            string game = DetailGame;
+            string loader = DetailLoader;
+            var versions = MissingModLoader ? new List<ModVersion>() : detail.Versions.Where(v =>
+                (string.IsNullOrEmpty(game) || Matches(v.GameVersions, game)) &&
+                (string.IsNullOrEmpty(loader) || Matches(v.Loaders, loader))).ToList();
+            var selected = DetailVersionBox.SelectedItem as ModVersion;
+            DetailVersionBox.DisplayMemberPath = "VersionNumber";
+            DetailVersionBox.ItemsSource = versions;
+            DetailVersionBox.SelectedItem = versions.FirstOrDefault(v => v.Id == selected?.Id) ?? versions.FirstOrDefault();
+            ShowFileCount(versions.Count);
+        }
+
+        private static bool Matches(string values, string token)
+            => (values ?? "").Split(',').Any(value => string.Equals(value.Trim(), token, StringComparison.OrdinalIgnoreCase));
+
+        private async Task FillCurseForgeVersionsAsync(CurseForge.CfProject project)
+        {
+            int generation = ++_fileGeneration;
+            string game = DetailGame;
+            string loader = DetailLoader;
+            DetailVersionBox.ItemsSource = null;
+            DetailVersionBox.DisplayMemberPath = "";
+            DetailStatus.Text = "正在获取 CurseForge 文件…";
+            UpdateActionState();
+            if (MissingModLoader)
+            {
+                ShowFileCount(0);
+                return;
+            }
             try
             {
-                byte[] bytes = await Task.Run(() =>
-                {
-                    using (var client = new System.Net.WebClient())
-                        return client.DownloadData(url);
-                });
-                if (!string.Equals(want, _detailRequest, StringComparison.OrdinalIgnoreCase)) return;
-                var image = new System.Windows.Media.Imaging.BitmapImage();
-                image.BeginInit();
-                image.StreamSource = new MemoryStream(bytes);
-                image.CacheOption = System.Windows.Media.Imaging.BitmapCacheOption.OnLoad;
-                image.EndInit();
-                image.Freeze();
-                DetailIcon.Source = image;
+                string key = CurseForgeKeyProvider?.Invoke();
+                var files = await Task.Run(() => CurseForge.ListFiles(key, project.Id, game, loader));
+                if (generation != _fileGeneration) return;
+                CurseForge.CacheFiles(project.Id, files);
+                DetailVersionBox.ItemsSource = files;
+                if (files.Count > 0) DetailVersionBox.SelectedIndex = 0;
+                ShowFileCount(files.Count);
             }
-            catch
+            catch (Exception ex)
             {
+                if (generation == _fileGeneration) DetailStatus.Text = "取文件列表失败：" + ex.Message;
             }
+        }
+
+        private void ShowFileCount(int count)
+        {
+            DetailStatus.Text = MissingModLoader ? "这个实例没有安装模组加载器。"
+                : count == 0 ? "没有与当前实例或筛选条件匹配的版本。" : $"可选 {count} 个版本";
+            UpdateActionState();
         }
 
         private void DetailVersionBox_SelectionChanged(object sender, SelectionChangedEventArgs e)
         {
             if (DetailVersionInfo == null) return;
-            var modVersion = DetailVersionBox?.SelectedItem as ModVersion;
-            if (modVersion != null)
-            {
-                DetailVersionInfo.Text = string.Format("{0}  ·  {1}  ·  {2}  ·  {3}",
-                    modVersion.VersionNumber, modVersion.GameVersions,
-                    ModrinthDetail.DisplayLoader(modVersion.Loaders ?? ""),
-                    ExportResult.SizeText(modVersion.Size));
-                return;
-            }
-
-            var cfFile = DetailVersionBox?.SelectedItem as CurseForge.CfFile;
-            if (cfFile != null)
-            {
-                DetailVersionInfo.Text = string.Format("{0}  ·  {1}  ·  {2}",
-                    cfFile.FileName ?? cfFile.DisplayName,
-                    string.Join(", ", cfFile.GameVersions),
-                    ExportResult.SizeText(cfFile.FileLength));
-                return;
-            }
-            DetailVersionInfo.Text = "";
+            object selected = DetailVersionBox.SelectedItem;
+            DetailVersionInfo.Text = selected is ModVersion version
+                ? string.Join("  ·  ", version.GameVersions, ModrinthDetail.DisplayLoader(version.Loaders ?? ""),
+                    ExportResult.SizeText(version.Size))
+                : selected is CurseForge.CfFile file
+                    ? string.Join(", ", file.GameVersions) + "  ·  " + ExportResult.SizeText(file.FileLength) : "";
+            UpdateActionState();
         }
 
         private void DetailDownload_Click(object sender, RoutedEventArgs e)
         {
-            var entry = _detailEntry;
-            if (entry == null) return;
+            if (_busy) return;
+            bool pack = _category == "modpack";
+            var instance = DetailInstance;
+            string mcDir = pack ? (PackDirectoryBox.SelectedItem as GameDirEntry)?.Path : instance?.Root;
+            string targetDir = pack ? null : ResourceDirectory(instance);
+            if (string.IsNullOrWhiteSpace(mcDir) || (!pack && targetDir == null)) return;
 
-            object version = DetailVersionBox?.SelectedItem;
-            if (entry.Source == ResourceCatalog.SourceModrinth && !(version is ModVersion))
+            string category = _category;
+            string game = DetailGame;
+            string loader = DetailLoader;
+            string key = CurseForgeKeyProvider?.Invoke();
+            string java = JavaPathProvider?.Invoke();
+            bool isolation = IsolationProvider?.Invoke(pack ? null : instance) ?? false;
+            var cf = _cfDetail;
+            var cfFile = DetailVersionBox.SelectedItem as CurseForge.CfFile;
+            var version = DetailVersionBox.SelectedItem as ModVersion;
+            if (cfFile == null && version == null) return;
+            string title = cf?.DisplayName ?? _detail?.Title ?? "资源";
+            if (!pack && cf == null)
             {
-                Report?.Invoke("这个项目没有可选版本。", true);
-                return;
-            }
-            if (entry.Source == ResourceCatalog.SourceCurseForge && !(version is CurseForge.CfFile))
-            {
-                Report?.Invoke("CurseForge 这边没有可选文件。", true);
-                return;
-            }
-
-            string mcDir = (TargetDirBox.SelectedItem as GameDirEntry)?.Path ?? GameDirProvider?.Invoke();
-            if (string.IsNullOrEmpty(mcDir))
-            {
-                Report?.Invoke("游戏目录还没设。", true);
-                return;
-            }
-            bool isolation = IsolationProvider?.Invoke() ?? false;
-            string instance = SelectedVersionProvider?.Invoke();
-            string dir = ModInstaller.TargetDir(mcDir, _category, isolation, instance);
-            WarnIfVersionMismatch(entry, version, instance);
-
-            string label = version is ModVersion ? ((ModVersion)version).FileName : ((CurseForge.CfFile)version).FileName;
-            RunTask("下载 " + (label ?? entry.Title), async token =>
-            {
-                string path;
-                if (version is ModVersion)
+                var file = ModInstaller.FromVersion(version, title, targetDir);
+                if (file == null) return;
+                RunTask("下载 " + title, async token =>
                 {
-                    path = await ModrinthDetails.DownloadVersionAsync((ModVersion)version, dir,
-                        (p, t) => Progress(p, t), token).ConfigureAwait(false);
-                }
-                else
-                {
-                    int projectId;
-                    int.TryParse(entry.Id, out projectId);
-                    string key = CurseForgeKeyProvider?.Invoke();
-                    path = await CurseForge.DownloadFileAsync(key, projectId, ((CurseForge.CfFile)version).Id,
-                        ((CurseForge.CfFile)version).FileName, dir,
-                        (p, t) => Progress(p, t), token).ConfigureAwait(false);
-                }
-                Report?.Invoke("已保存：" + path, false);
-            });
-        }
-
-        /// <summary>资源自带的目标版本：取版本文件声明的，其次项目声明的。</summary>
-        private static string ResourceTargetVersion(ResourceEntry entry, object version)
-        {
-            IEnumerable<string> games = null;
-            var modVersion = version as ModVersion;
-            if (modVersion != null) games = (modVersion.GameVersions ?? "").Split(new[] { ',' });
-            var cfFile = version as CurseForge.CfFile;
-            if (cfFile != null) games = cfFile.GameVersions;
-            string own = ResourceCatalog.FirstGameVersion(games);
-            if (!string.IsNullOrEmpty(own)) return own;
-            return ResourceCatalog.FirstGameVersion(entry.GameVersions);
-        }
-
-        /// <summary>整合包 / 资源包 / 光影 / 数据包不校验版本：只在资源声明的目标版本与实例不一致时提示。</summary>
-        private void WarnIfVersionMismatch(ResourceEntry entry, object version, string instance)
-        {
-            if (ResourceCatalog.NeedsGameVersion(_category)) return;
-            if (string.IsNullOrEmpty(instance)) return;
-            string target = ResourceTargetVersion(entry, version);
-            if (string.IsNullOrEmpty(target)) return;
-            if (string.Equals(target, instance, StringComparison.OrdinalIgnoreCase)) return;
-            if (!target.StartsWith(instance, StringComparison.OrdinalIgnoreCase) &&
-                !instance.StartsWith(target, StringComparison.OrdinalIgnoreCase))
-            {
-                Report?.Invoke($"提示：这个资源标的是 {target}，当前实例是 {instance}，可能加载失败（仍会继续装）。", false);
+                    var result = await ModInstaller.InstallAsync(category, new[] { file }, mcDir, game, loader, isolation,
+                        instance.Id, false, Progress, m => Report?.Invoke(m, false), token, targetDir).ConfigureAwait(false);
+                    if (result.Downloaded + result.Skipped == 0 && result.Warnings.Count > 0)
+                        throw new IOException(result.Text);
+                    Report?.Invoke(result.Text, result.Warnings.Count > 0);
+                }, false);
+                return;
             }
+
+            RunTask((pack ? "安装整合包 " : "下载 ") + title, async token =>
+            {
+                string staging = pack ? Path.Combine(Path.GetTempPath(), "xcl-pack-" + Guid.NewGuid().ToString("N")) : targetDir;
+                string path = null;
+                try
+                {
+                    path = cf != null
+                        ? await CurseForge.DownloadFileAsync(key, cf.Id, cfFile.Id, cfFile.FileName,
+                            staging, (p, t) => Progress(pack ? p * 0.1 : p, t), token).ConfigureAwait(false)
+                        : await ModrinthDetails.DownloadVersionAsync(version, staging,
+                            (p, t) => Progress(p * 0.1, t), token).ConfigureAwait(false);
+                    if (pack)
+                        await InstallDownloadedPackAsync(path, title, mcDir, java, key, token).ConfigureAwait(false);
+                    else Report?.Invoke("已保存：" + path, false);
+                }
+                finally
+                {
+                    if (pack)
+                    {
+                        TryDeleteDownloadedPack(path);
+                        try { if (Directory.Exists(staging)) Directory.Delete(staging); }
+                        catch (IOException) { }
+                        catch (UnauthorizedAccessException) { }
+                    }
+                }
+            }, pack);
         }
 
         private void DetailOpenPage_Click(object sender, RoutedEventArgs e)
         {
+            var detail = _detail;
             string url = null;
-            var entry = _detailEntry;
-            if (entry != null && entry.Source == ResourceCatalog.SourceCurseForge)
-            {
-                url = "https://www.curseforge.com/minecraft/search?search=" +
-                      Uri.EscapeDataString(entry.EnglishTitle);
-                int id;
-                if (int.TryParse(entry.Id, out id))
-                    url = "https://www.curseforge.com/projects/" + id;
-            }
-            else if (_detail != null)
-            {
-                url = "https://modrinth.com/" + (_detail.ProjectType ?? "mod") + "/" +
-                      (string.IsNullOrEmpty(_detail.Slug) ? _detail.Id : _detail.Slug);
-            }
+            if (detail != null)
+                url = "https://modrinth.com/" + (detail.ProjectType ?? "mod") + "/" +
+                      (string.IsNullOrEmpty(detail.Slug) ? detail.Id : detail.Slug);
+            if (_cfDetail != null)
+                url = "https://www.curseforge.com/minecraft/" + (_category == "mod" ? "mc-mods"
+                    : _category == "modpack" ? "modpacks" : _category == "resourcepack" ? "texture-packs"
+                    : _category == "shader" ? "shaders" : "data-packs") + "/" + Uri.EscapeDataString(_cfDetail.Slug ?? "");
             if (string.IsNullOrEmpty(url))
             {
                 Report?.Invoke("还没有选中项目。", true);
@@ -1032,186 +1006,86 @@ namespace XCraft.Views
             }
         }
 
-        // ---------------------------------------------------------------- 下载
-
-        private List<ResourceEntry> SelectedEntries()
+        private async Task InstallDownloadedPackAsync(string path, string name, string gameDir,
+            string java, string key, CancellationToken token, bool localImport = false)
         {
-            var picks = new List<ResourceEntry>();
-            if (SearchList.SelectedItems != null)
+            var info = await Task.Run(() => ModpackInstaller.Analyze(path), token).ConfigureAwait(false);
+            Report?.Invoke("识别为 " + info.KindName + "：" + info.Summary, false);
+            bool isolation = IsolatePack(info);
+            string instanceName = string.IsNullOrEmpty(info.Name) ? name : info.Name;
+            if (localImport && info.Kind != ModpackKind.PlainClient)
             {
-                foreach (object item in SearchList.SelectedItems)
+                string baseName = ModpackInstaller.SanitizeName(instanceName);
+                if (string.IsNullOrEmpty(baseName)) baseName = "Modpack";
+                instanceName = baseName;
+                string versionsDir = Path.Combine(gameDir, "versions");
+                for (int suffix = 2; Directory.Exists(Path.Combine(versionsDir, instanceName)); suffix++)
                 {
-                    var row = item as ResourceRow;
-                    if (row != null && row.Primary != null) picks.Add(row.Primary);
+                    string ending = " (" + suffix + ")";
+                    instanceName = baseName.Substring(0, Math.Min(baseName.Length, 60 - ending.Length)).TrimEnd() + ending;
                 }
             }
-            if (picks.Count == 0 && SearchList.SelectedItem is ResourceRow single && single.Primary != null)
-                picks.Add(single.Primary);
-            return picks;
+            var result = await ModpackInstaller.InstallAsync(path, info, gameDir,
+                instanceName, isolation, java, message => Report?.Invoke(message, false), (p, t) => Progress(p, t),
+                token, null, key, overwriteClientFiles: !localImport).ConfigureAwait(false);
+            RecordInstallIsolation?.Invoke(gameDir, result.VersionId, isolation);
+            foreach (string warning in result.Warnings) Report?.Invoke("提示：" + warning, false);
+            Report?.Invoke($"整合包已装成版本「{result.VersionId}」，回主页就能选它启动。", false);
         }
 
-        private void DownloadResource()
+        private bool IsolatePack(ModpackInfo pack)
         {
-            string mcDir = (TargetDirBox.SelectedItem as GameDirEntry)?.Path ?? GameDirProvider?.Invoke();
-            if (string.IsNullOrEmpty(mcDir))
-            {
-                Report?.Invoke("游戏目录还没设。", true);
-                return;
-            }
+            string id = pack.GameVersion ?? "";
+            bool preview = id.Contains("-pre") || id.Contains("-rc") ||
+                System.Text.RegularExpressions.Regex.IsMatch(id, @"^\d{2}w\d{2}") || GameVersion.IsPreview("release", id);
+            return IsolateNew(pack.Loader != LoaderKind.None, preview);
+        }
 
-            var picks = SelectedEntries();
-            if (picks.Count == 0)
-            {
-                Report?.Invoke("先搜索并选中一个（可以按住 Ctrl 多选）。", true);
-                return;
-            }
-
-            bool needVersion = ResourceCatalog.NeedsGameVersion(_category);
-            string game = needVersion ? ResourceGameBox.SelectedItem as string : null;
-            string loader = needVersion ? SelectedModLoader : null;
-            bool isolation = IsolationProvider?.Invoke() ?? false;
-            string instance = SelectedVersionProvider?.Invoke();
+        internal void InstallLocalFiles(IReadOnlyList<(string Path, string Category, string Target)> files)
+        {
+            string java = JavaPathProvider?.Invoke();
             string key = CurseForgeKeyProvider?.Invoke();
-
-            WarnIfVersionMismatch(picks[0], null, instance);
-
-            if (_category == "modpack")
+            RunTask("导入 " + files.Count + " 个文件", async token =>
             {
-                DownloadModpack(picks[0], mcDir, isolation, key);
-                return;
-            }
-
-            string title = picks.Count == 1 ? "下载 " + picks[0].Title : $"下载 {picks.Count} 项";
-            string loaderFilter = ModInstaller.LoaderFilterFor(_category, loader);
-
-            RunTask(title, async token =>
-            {
-                var roots = await Task.Run(() =>
-                {
-                    var list = new List<ResolvedFile>();
-                    foreach (ResourceEntry entry in picks)
-                    {
-                        token.ThrowIfCancellationRequested();
-                        if (entry.Source != ResourceCatalog.SourceModrinth) continue;
-                        try
-                        {
-                            var versions = Modrinth.ListVersions(entry.Id, game, loaderFilter);
-                            var pick = Modrinth.PickVersion(versions);
-                            if (pick == null)
-                            {
-                                Report?.Invoke($"{entry.Title}：没有适配 {game ?? "任意版本"} 的文件，跳过。", true);
-                                continue;
-                            }
-                            list.Add(ModInstaller.FromVersion(pick, entry.Title, ModInstaller.TargetDir(
-                                mcDir, _category, isolation, instance)));
-                        }
-                        catch (Exception ex)
-                        {
-                            Report?.Invoke($"{entry.Title} 查询版本失败：{ex.Message}", true);
-                        }
-                    }
-                    return list;
-                }, token).ConfigureAwait(false);
-
-                int done = 0;
-                if (roots.Count > 0)
-                {
-                    var summary = await ModInstaller.InstallAsync(_category, roots, mcDir, game, loader,
-                        isolation, instance, false,
-                        (p, t) => Progress(p, t),
-                        m => Report?.Invoke(m, false), token).ConfigureAwait(false);
-                    done += summary.Installed.Count;
-                    Report?.Invoke("完成：" + summary.Text, summary.Warnings.Count > 0);
-                }
-
-                foreach (ResourceEntry entry in picks.Where(e => e.Source == ResourceCatalog.SourceCurseForge))
+                var failures = new List<string>();
+                for (int i = 0; i < files.Count; i++)
                 {
                     token.ThrowIfCancellationRequested();
-                    int id;
-                    if (!int.TryParse(entry.Id, out id)) continue;
-                    var project = new CurseForge.CfProject { Id = id, Name = entry.Name };
-                    string dir = ModInstaller.TargetDir(mcDir, _category, isolation, instance);
-                    await CurseForge.DownloadAsync(key, project, game, loaderFilter, dir,
-                        (p, t) => Progress(p, t), token).ConfigureAwait(false);
-                    done++;
-                }
-
-                if (done == 0)
-                    throw new InvalidOperationException("没有可下载的文件（检查游戏版本 / 加载器筛选）。");
-                Report?.Invoke($"完成：{done} 项", false);
-            });
-        }
-
-        /// <summary>整合包：不需要版本筛选，用资源自带目标版本；取不到就按清单默认。</summary>
-        private void DownloadModpack(ResourceEntry pack, string mcDir, bool isolation, string key)
-        {
-            string javaPath = JavaPathProvider?.Invoke();
-            string target = ResourceCatalog.FirstGameVersion(pack.GameVersions);
-
-            RunTask("安装整合包 " + pack.Title, async token =>
-            {
-                string temp = Path.Combine(Path.GetTempPath(), "xcl-" + Guid.NewGuid().ToString("N") + ".mrpack");
-                try
-                {
-                    if (pack.Source == ResourceCatalog.SourceModrinth)
-                    {
-                        var versions = await Task.Run(
-                            () => Modrinth.ListVersions(pack.Id, target, null), token).ConfigureAwait(false);
-                        if (versions.Count == 0 && !string.IsNullOrEmpty(target))
-                        {
-                            Report?.Invoke($"整合包未声明 {target} 的文件，改列全部可用版本。", false);
-                            versions = await Task.Run(() => Modrinth.ListVersions(pack.Id, null, null), token)
-                                .ConfigureAwait(false);
-                        }
-                        var pick = Modrinth.PickVersion(versions);
-                        if (pick == null)
-                            throw new InvalidOperationException("这个整合包没有可下载的文件。");
-
-                        Progress(2, "下载 " + (pick.FileName ?? "整合包"));
-                        await Downloader.DownloadAsync(pick.Url, temp, null, token).ConfigureAwait(false);
-                    }
-                    else
-                    {
-                        int id;
-                        if (!int.TryParse(pack.Id, out id))
-                            throw new InvalidOperationException("整合包 id 无效。");
-                        var project = new CurseForge.CfProject { Id = id, Name = pack.Name };
-                        string fileName;
-                        string url = CurseForge.ResolveFileUrl(key, project, target, null, out fileName);
-                        if (string.IsNullOrEmpty(url))
-                            throw new InvalidOperationException("CurseForge 没给出这个整合包的下载地址。");
-                        Progress(2, "下载 " + fileName);
-                        await Downloader.DownloadAsync(url, temp, null, token).ConfigureAwait(false);
-                    }
-
-                    var info = await Task.Run(() => ModpackInstaller.Analyze(temp), token).ConfigureAwait(false);
-                    Report?.Invoke("识别为 " + info.KindName + "：" + info.Summary, false);
-                    if (string.IsNullOrEmpty(info.GameVersion))
-                        Report?.Invoke("这个整合包没有声明游戏版本，按清单里的默认值安装。", false);
-
-                    var result = await ModpackInstaller.InstallAsync(temp, info, mcDir,
-                        string.IsNullOrEmpty(info.Name) ? pack.Title : info.Name,
-                        isolation, javaPath, m => Report?.Invoke(m, false),
-                        (p, t) => Progress(p, t), token, null, key).ConfigureAwait(false);
-
-                    foreach (string warning in result.Warnings)
-                        Report?.Invoke("提示：" + warning, false);
-                    Report?.Invoke($"整合包已装成版本「{result.VersionId}」，回主页就能选它启动。", false);
-                }
-                finally
-                {
+                    var file = files[i];
+                    string name = Path.GetFileName(file.Path);
+                    Progress(i * 100.0 / files.Count, "导入 " + name);
                     try
                     {
-                        if (File.Exists(temp)) File.Delete(temp);
+                        if (file.Category == "modpack")
+                            await InstallDownloadedPackAsync(file.Path, Path.GetFileNameWithoutExtension(name),
+                                file.Target, java, key, token, localImport: true);
+                        else
+                            await Task.Run(() =>
+                            {
+                                if (file.Category == "mod") InstanceResources.ImportMod(file.Path, file.Target);
+                                else InstanceResources.ImportZip(file.Path, file.Target, file.Category);
+                            }, token);
                     }
-                    catch
+                    catch (Exception ex) when (!(ex is OperationCanceledException))
                     {
+                        failures.Add(name + "（" + ex.Message + "）");
                     }
+                }
+                if (failures.Count > 0)
+                {
+                    OnInstalled?.Invoke();
+                    int installed = files.Count - failures.Count;
+                    throw new IOException("已安装 " + installed + " 个。未安装：" + string.Join("；", failures));
                 }
             });
         }
 
-        // ---------------------------------------------------------------- 整合包导入
+        private static void TryDeleteDownloadedPack(string path)
+        {
+            try { if (File.Exists(path)) File.Delete(path); }
+            catch (IOException) { }
+            catch (UnauthorizedAccessException) { }
+        }
 
         private void ImportPack_Click(object sender, RoutedEventArgs e)
         {
@@ -1228,28 +1102,29 @@ namespace XCraft.Views
             };
             if (dialog.ShowDialog() != true) return;
 
-            string mcDir = (TargetDirBox.SelectedItem as GameDirEntry)?.Path ?? GameDirProvider?.Invoke();
+            string mcDir = (PackDirectoryBox.SelectedItem as GameDirEntry)?.Path ?? GameDirProvider?.Invoke();
             if (string.IsNullOrEmpty(mcDir))
             {
                 Report?.Invoke("游戏目录还没设。", true);
                 return;
             }
 
-            bool isolation = IsolationProvider?.Invoke() ?? false;
             string javaPath = JavaPathProvider?.Invoke();
             string key = CurseForgeKeyProvider?.Invoke();
 
-            RunTask("导入整合包 " + Path.GetFileName(dialog.FileName), async token =>
+            RunTask("导入整合包 " + System.IO.Path.GetFileName(dialog.FileName), async token =>
             {
                 var info = await Task.Run(() => ModpackInstaller.Analyze(dialog.FileName), token)
                     .ConfigureAwait(false);
                 Report?.Invoke("识别为 " + info.KindName + "：" + info.Summary, false);
 
+                bool isolation = IsolatePack(info);
                 var result = await ModpackInstaller.InstallAsync(dialog.FileName, info, mcDir, info.Name,
                     isolation, javaPath,
                     m => Report?.Invoke(m, false),
                     (p, t) => Progress(p, t), token, null, key).ConfigureAwait(false);
 
+                RecordInstallIsolation?.Invoke(mcDir, result.VersionId, isolation);
                 foreach (string warning in result.Warnings)
                     Report?.Invoke("提示：" + warning, false);
 
@@ -1262,13 +1137,63 @@ namespace XCraft.Views
 
         // ---------------------------------------------------------------- 任务
 
+        private int SelectedJavaMajor => int.TryParse((JavaMajorCombo?.SelectedItem as ComboBoxItem)?.Tag as string,
+            out int major) ? major : 0;
+
+        private string SelectedJavaDistribution => (JavaDistributionCombo?.SelectedItem as ComboBoxItem)?.Tag as string ?? "auto";
+
+        private bool JavaDistributionAvailable => SelectedJavaDistribution != "mojang" || SelectedJavaMajor != 11;
+
+        private JavaEntry InstalledJava
+        {
+            get
+            {
+                int major = SelectedJavaMajor;
+                string distribution = SelectedJavaDistribution;
+                if (distribution == "auto") return _localJava.FirstOrDefault(java => java.Major == major);
+                string home = JdkInstaller.JavaHomeFor(major, distribution);
+                return _localJava.FirstOrDefault(java => string.Equals(Path.GetDirectoryName(Path.GetDirectoryName(java.Path)),
+                    home, StringComparison.OrdinalIgnoreCase));
+            }
+        }
+
+        private void JavaMajor_Changed(object sender, SelectionChangedEventArgs e)
+        {
+            if (JavaStatus != null) UpdateJavaStatus();
+        }
+
+        private async Task RefreshJavaAsync()
+        {
+            _localJava = await Task.Run(() => JdkInstaller.ListLocal());
+            UpdateJavaStatus();
+        }
+
+        private void UpdateJavaStatus()
+        {
+            var installed = InstalledJava;
+            JavaStatus.Text = !JavaDistributionAvailable ? "Mojang 没有提供 Java 11 运行时。请选择其他发行版。"
+                : installed == null ? "安装后可在启动设置中选择此 Java。" : "已安装 · " + installed.Path;
+            UpdateActionState();
+        }
+
         private void ActionButton_Click(object sender, RoutedEventArgs e)
         {
-            if (_category != "vanilla")
+            if (_category == "java")
             {
-                DownloadResource();
+                int major = SelectedJavaMajor;
+                string distribution = SelectedJavaDistribution;
+                if (_busy || major == 0 || !JavaDistributionAvailable || InstalledJava != null) return;
+                RunTask("下载 Java " + major, async token =>
+                {
+                    var result = await Task.Run(() => JdkInstaller.InstallDistributionAsync(major, distribution,
+                        percent => Progress(percent, "Java " + major), message => Report?.Invoke(message, false), token), token);
+                    if (!result.Ok) throw new IOException(result.Message);
+                    await RefreshJavaAsync();
+                    OnJavaChanged?.Invoke();
+                }, false);
                 return;
             }
+            if (IsResourceCategory) return;
             if (_busy)
             {
                 Report?.Invoke("还有任务在跑，等它结束。", true);
@@ -1302,7 +1227,7 @@ namespace XCraft.Views
                 }
             }
 
-            string javaPath = JavaPathProvider?.Invoke();
+            string javaPath = GameJavaProvider?.Invoke(JdkInstaller.RequiredMajor(remote.Id)) ?? JavaPathProvider?.Invoke();
             if (option.Kind == LoaderKind.Forge || option.Kind == LoaderKind.NeoForge)
             {
                 if (string.IsNullOrEmpty(javaPath))
@@ -1316,25 +1241,40 @@ namespace XCraft.Views
                 ? $"安装原版 {remote.Id}"
                 : $"安装 {remote.Id} + {option.Name} {loaderVersion}";
 
-            RunTask(title, token => MergedInstaller.InstallAsync(mcDir, remote, option.Kind, loaderVersion, javaPath,
-                m => Report?.Invoke(m, false),
-                (percent, text) => Progress(percent, text),
-                token));
+            var optiFine = OptiFineBox.IsChecked == true ? _selectedOptiFine : null;
+            bool isolation = IsolateNew(option.Kind != LoaderKind.None, GameVersion.IsPreview(remote.Type, remote.Id));
+            if (OptiFineBox.IsChecked == true && (option.Kind != LoaderKind.Forge || optiFine == null)) return;
+            if (optiFine != null) title += " + OptiFine";
+            RunTask(title, async token =>
+            {
+                string id = await Task.Run(() => MergedInstaller.InstallAsync(mcDir, remote, option.Kind,
+                    loaderVersion, javaPath, m => Report?.Invoke(m, false), Progress, token,
+                    optiFine: optiFine, isolation: isolation), token).ConfigureAwait(false);
+                RecordInstallIsolation?.Invoke(mcDir, id, isolation);
+            });
         }
 
-        /// <summary>唯一的耗时任务入口：进度统一交给窗口底部那条进度条。</summary>
-        private async void RunTask(string title, Func<CancellationToken, Task> work)
+        private async void RunTask(string title, Func<CancellationToken, Task> work, bool refreshInstances = true)
         {
+            if (_busy) return;
+            if (CanInstall?.Invoke() == false)
+            {
+                Report?.Invoke("请等待当前实例操作结束再安装。", true);
+                return;
+            }
             _busy = true;
-            ActionButton.IsEnabled = false;
-            CancelButton.Visibility = Visibility.Visible;
             _cts = new CancellationTokenSource();
-            TaskProgress.Shared.Begin(TaskKind.Download, title + " …");
+            UpdateActionState();
+            CancelButton.IsEnabled = true;
+            CancelButton.Visibility = TaskProgress.Visibility = ActiveTaskText.Visibility = Visibility.Visible;
+            TaskProgress.Value = 0;
+            ActiveTaskText.Text = title + "…";
+            _progress = new UiProgress<Tuple<double, string>>(ShowProgress);
             try
             {
-                await work(_cts.Token).ConfigureAwait(true);
+                await work(_cts.Token);
                 Report?.Invoke(title + " 完成。", false);
-                OnInstalled?.Invoke();
+                if (refreshInstances) OnInstalled?.Invoke();
             }
             catch (OperationCanceledException)
             {
@@ -1347,34 +1287,37 @@ namespace XCraft.Views
             finally
             {
                 _busy = false;
-                ActionButton.IsEnabled = true;
-                CancelButton.Visibility = Visibility.Collapsed;
-                TaskProgress.Shared.End();
-                _cts?.Dispose();
+                _progress.Dispose();
+                _progress = null;
+                CancelButton.Visibility = TaskProgress.Visibility = ActiveTaskText.Visibility = Visibility.Collapsed;
+                _cts.Dispose();
                 _cts = null;
+                UpdateActionState();
+                if (_category == "vanilla") TaskText.Text = $"共 {RemoteList.Items.Count} 个版本";
+                else if (IsResourceCategory) UpdateTargetHint();
+                else TaskText.Text = "";
             }
         }
 
         private void CancelButton_Click(object sender, RoutedEventArgs e)
         {
-            try
-            {
-                _cts?.Cancel();
-            }
-            catch
-            {
-            }
+            CancelButton.IsEnabled = false;
+            ActiveTaskText.Text = "正在取消…";
+            _cts?.Cancel();
         }
 
-        /// <summary>进度与状态文字统一走 TaskProgress（窗口底部那条），下载页自己不再有进度条。</summary>
         private void Progress(double percent, string text)
         {
-            if (!Dispatcher.CheckAccess())
-            {
-                Dispatcher.BeginInvoke(new Action(() => Progress(percent, text)));
-                return;
-            }
-            TaskProgress.Shared.Update(percent, text);
+            _progress?.Report(Tuple.Create(percent, text));
+        }
+
+        private void ShowProgress(Tuple<double, string> update)
+        {
+            if (_cts == null || _cts.IsCancellationRequested) return;
+            double percent = update.Item1;
+            TaskProgress.Value = double.IsNaN(percent) || double.IsInfinity(percent) ? 0 : percent;
+            string message = update.Item2 ?? "";
+            ActiveTaskText.Text = message.Contains("%") ? message : $"{TaskProgress.Value:0}%   {message}";
         }
     }
 }

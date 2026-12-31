@@ -4,7 +4,11 @@ A Minecraft launcher for Windows. Single portable executable, no installation, d
 
 Supports Microsoft, offline and authlib-injector accounts; installs game versions, modpacks, mods, resource packs and shaders; drag a modpack in and it imports. The interface is in Chinese, and the mod list tries to show Chinese names where it can.
 
-![Preview](preview.png)
+![Twilight theme with sample versions and an offline account](preview.png)
+
+[Preview the light Coast theme](preview-coast.png) · [Theme artwork and palettes](Assets/README.md)
+
+Use the moon or sun in the title bar to switch themes. In **设置 → 外观** (Settings → Appearance), you can preview both themes or enable **减少动画** (Reduce motion). Your preferences are saved. The launcher also respects the Windows animation setting.
 
 ---
 
@@ -42,7 +46,7 @@ Multiple accounts can be stored and switched from the home page.
 - Loaders: Fabric, Forge, NeoForge and OptiFine
 - **Modpack import**: `.mrpack`, CurseForge zips and client zips — drop it in and it installs
 - **Mod management**: local scan, update check, enable/disable, dependency check
-- **Merged sources**: the same mod on Modrinth and CurseForge appears as one entry, showing the one with the most versions and downloads
+- The Downloads page lets you search Modrinth or CurseForge. When the resource catalog merges entries for the same project, it displays the source with the highest download count and uses version count to break ties.
 - Each row shows Chinese name, category, download count and the supported version range — no need to open the detail page to guess
 - Download sources are benchmarked automatically; if the official source fails, it falls back to a mirror
 
@@ -58,7 +62,7 @@ Launch the same version several times at once; each instance keeps its own mods 
 Install .NET Framework 4.8 — Windows 10 1903 and later include it.
 
 **Java-related error on launch?**
-Check the Java path in Settings first. Or let the launcher fetch one: Download → Java → pick a version → install.
+Check the Java path in Settings first. To install a runtime, use **设置 → 启动设置 → 下载 Java**.
 
 **Modpack imports but the game will not start?**
 Usually the bundled Java version is wrong, or the pack contains server-only mods. The crash analysis names the actual cause.
@@ -85,7 +89,7 @@ Build:
 
 ```powershell
 & "C:\Program Files (x86)\Microsoft Visual Studio\18\BuildTools\MSBuild\Current\Bin\MSBuild.exe" `
-  XCraftLauncher.csproj /t:Rebuild /p:Configuration=Release `
+  XCraftLauncher.csproj /restore /t:Rebuild /p:Configuration=Release `
   /p:TargetFrameworkRootPath=..\tools\net48ref\build
 ```
 
@@ -105,6 +109,7 @@ Self-test (does not start the game):
 - For learning and personal use only; please buy the game
 - Version JSON handling follows the publicly observable behaviour of PCL2; the code here is an independent implementation
 
+
 ## License
 
-Original material owned by the project's rights holders is licensed under [CC BY-NC-SA 4.0](https://creativecommons.org/licenses/by-nc-sa/4.0/). See [LICENSE](LICENSE) for the full terms. Third-party components, assets, and trademarks remain subject to their respective licenses and rights notices; they are not relicensed by this project.
+Source code is licensed under [CC BY-NC-SA 4.0](LICENSE). Third-party components, assets and trademarks remain subject to their respective licenses and rights.

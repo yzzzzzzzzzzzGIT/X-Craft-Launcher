@@ -1,11 +1,18 @@
 using System;
 using System.Collections.Generic;
+using System.ComponentModel;
 using System.Globalization;
 using System.Linq;
 using System.Text;
 
 namespace XCraft.Core
 {
+    public sealed class ResourcePage<T>
+    {
+        public readonly List<T> Items = new List<T>();
+        public int? NextOffset { get; set; }
+    }
+
     /// <summary>一个来源里的一条资源（Modrinth 或 CurseForge）。</summary>
     public class ResourceEntry
     {
@@ -39,10 +46,29 @@ namespace XCraft.Core
     }
 
     /// <summary>合并后的一行：主来源在前，其余作为备选。</summary>
-    public class ResourceRow
+    public class ResourceRow : INotifyPropertyChanged
     {
         public string Category;
         public readonly List<ResourceEntry> Entries = new List<ResourceEntry>();
+
+        public event PropertyChangedEventHandler PropertyChanged;
+
+        private object _icon;
+
+        /// <summary>真实图标（由界面异步下载后塞进来，Core 不引用 WPF 类型）。</summary>
+        public object Icon
+        {
+            get { return _icon; }
+            set
+            {
+                if (ReferenceEquals(_icon, value)) return;
+                _icon = value;
+                var handler = PropertyChanged;
+                if (handler != null) handler(this, new PropertyChangedEventArgs("Icon"));
+            }
+        }
+
+        public string IconUrl { get { return Primary == null ? null : Primary.IconUrl; } }
 
         public ResourceEntry Primary { get { return Entries.Count > 0 ? Entries[0] : null; } }
 
@@ -76,6 +102,60 @@ namespace XCraft.Core
         }
 
         public bool IsMerged { get { return Entries.Count > 1; } }
+
+        /// <summary>英文名：和中文名一样就不显示。</summary>
+        public string EnglishTitle
+        {
+            get
+            {
+                var p = Primary;
+                if (p == null) return "";
+                string en = p.EnglishTitle ?? "";
+                return string.Equals(en, p.Title, StringComparison.OrdinalIgnoreCase) ? "" : en;
+            }
+        }
+
+        public bool HasEnglish { get { return EnglishTitle.Length > 0; } }
+
+        /// <summary>左侧图标方块里的字（PCL 那种一图一行，这里用分类首字代替真图标）。</summary>
+        public string IconText
+        {
+            get
+            {
+                switch ((Category ?? "").ToLowerInvariant())
+                {
+                    case "mod": return "M";
+                    case "modpack": return "包";
+                    case "resourcepack": return "材";
+                    case "shader": return "影";
+                    case "datapack": return "数";
+                    default: return "?";
+                }
+            }
+        }
+
+        public string LoaderText
+        {
+            get { return Primary == null ? "" : ResourceCatalog.LoaderLabel(Primary.Loaders); }
+        }
+
+        public bool HasLoader { get { return LoaderText.Length > 0; } }
+
+        public string SourceText { get { return Primary == null ? "" : (Primary.Source ?? ""); } }
+
+        /// <summary>行尾的灰色元信息：下载量 · 支持版本 · 来源（不知道版本就整段不写）。</summary>
+        public string MetaLine
+        {
+            get
+            {
+                var parts = new List<string>();
+                if (Primary != null) parts.Add("↓ " + DownloadsText);
+                string range = Primary == null ? "" : ResourceCatalog.VersionRange(Primary.GameVersions, null);
+                if (!string.IsNullOrEmpty(range)) parts.Add(range);
+                if (SourceText.Length > 0) parts.Add(SourceText);
+                return string.Join(" · ", parts);
+            }
+        }
 
         public override string ToString() { return DisplayLine; }
     }
@@ -224,11 +304,12 @@ namespace XCraft.Core
             string loader = LoaderLabel(loaders);
 
             string span;
-            if (versions.Count == 0) span = "版本未知";
+            if (versions.Count == 0) span = "";
             else if (versions.Count == 1) span = versions[0];
             else span = versions[0] + "–" + versions[versions.Count - 1];
 
-            return string.IsNullOrEmpty(loader) ? span : loader + " " + span;
+            if (string.IsNullOrEmpty(loader)) return span;
+            return string.IsNullOrEmpty(span) ? loader : loader + " " + span;
         }
 
         /// <summary>从版本列表里取第一个能当目标版本的（最新的）。</summary>
@@ -344,12 +425,33 @@ namespace XCraft.Core
 
         // ------------------------------------------------------------ 合并
 
-        /// <summary>主展示分：版本更全优先，同版本数再比热度。</summary>
+        /// <summary>主展示的下载量分数。</summary>
         public static double PrimaryScore(ResourceEntry entry)
         {
-            if (entry == null) return 0;
-            double heat = Math.Log10(Math.Max(1, entry.Downloads)) / 10.0;
-            return entry.VersionCount * 2.0 + heat;
+            return entry == null ? 0 : entry.Downloads;
+        }
+
+        /// <summary>下载量降序，同量按版本数降序。</summary>
+        public static IOrderedEnumerable<ResourceEntry> ByDownloads(IEnumerable<ResourceEntry> entries)
+        {
+            return entries.OrderByDescending(e => e.Downloads).ThenByDescending(e => e.VersionCount);
+        }
+
+        /// <summary>整张结果表按主展示资源的下载量降序——「全部来源」时真正混排成一张下载榜。</summary>
+        public static List<ResourceRow> SortByHeat(IEnumerable<ResourceRow> rows)
+        {
+            var list = rows == null ? new List<ResourceRow>() : rows.ToList();
+            list.Sort((a, b) =>
+            {
+                long da = a.Primary == null ? 0 : a.Primary.Downloads;
+                long db = b.Primary == null ? 0 : b.Primary.Downloads;
+                int cmp = db.CompareTo(da);
+                if (cmp != 0) return cmp;
+                int va = a.Primary == null ? 0 : a.Primary.VersionCount;
+                int vb = b.Primary == null ? 0 : b.Primary.VersionCount;
+                return vb.CompareTo(va);
+            });
+            return list;
         }
 
         public static ResourceRow BuildRow(IEnumerable<ResourceEntry> entries, string category)
@@ -357,15 +459,13 @@ namespace XCraft.Core
             var row = new ResourceRow { Category = category };
             if (entries != null)
             {
-                row.Entries.AddRange(entries.Where(e => e != null)
-                    .OrderByDescending(PrimaryScore)
-                    .ThenByDescending(e => e.Downloads));
+                row.Entries.AddRange(ByDownloads(entries.Where(e => e != null)));
             }
             if (row.Entries.Count > 0) row.Category = row.Entries[0].Category ?? category;
             return row;
         }
 
-        /// <summary>同名资源合成一条；主展示按「版本最全 + 热度最高」挑，其余留作备选。</summary>
+        /// <summary>同名资源合成一条，按下载量降序选择主展示，下载量相同则优先选择版本数更多的来源。</summary>
         public static List<ResourceRow> Merge(IEnumerable<ResourceEntry> entries)
         {
             var rows = new List<ResourceRow>();
@@ -393,15 +493,12 @@ namespace XCraft.Core
 
             for (int i = 0; i < rows.Count; i++)
             {
-                List<ResourceEntry> sorted = rows[i].Entries
-                    .OrderByDescending(PrimaryScore)
-                    .ThenByDescending(e => e.Downloads)
-                    .ToList();
+                List<ResourceEntry> sorted = ByDownloads(rows[i].Entries).ToList();
                 rows[i].Entries.Clear();
                 rows[i].Entries.AddRange(sorted);
                 if (rows[i].Category == null && sorted.Count > 0) rows[i].Category = sorted[0].Category;
             }
-            return rows;
+            return SortByHeat(rows);
         }
 
         /// <summary>来源筛选：全部来源不过滤；指定来源时只留该来源的条目并把它顶到主展示。</summary>
@@ -418,10 +515,8 @@ namespace XCraft.Core
 
             foreach (ResourceRow row in rows)
             {
-                var kept = row.Entries
-                    .Where(e => string.Equals(e.Source, source, StringComparison.OrdinalIgnoreCase))
-                    .OrderByDescending(PrimaryScore)
-                    .ThenByDescending(e => e.Downloads)
+                var kept = ByDownloads(row.Entries
+                    .Where(e => string.Equals(e.Source, source, StringComparison.OrdinalIgnoreCase)))
                     .ToList();
                 if (kept.Count == 0) continue;
                 var copy = new ResourceRow { Category = row.Category };
@@ -480,7 +575,7 @@ namespace XCraft.Core
                 }
                 if (kept.Count == 0) continue;
                 var copy = new ResourceRow { Category = row.Category };
-                copy.Entries.AddRange(kept.OrderByDescending(PrimaryScore).ThenByDescending(e => e.Downloads));
+                copy.Entries.AddRange(ByDownloads(kept));
                 result.Add(copy);
             }
             return result;

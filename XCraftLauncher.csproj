@@ -16,7 +16,7 @@
     <AutoGenerateBindingRedirects>true</AutoGenerateBindingRedirects>
     <LangVersion>latest</LangVersion>
     <Deterministic>true</Deterministic>
-    <ProductVersion>1.0.0</ProductVersion>
+    <ProductVersion>1.0.1</ProductVersion>
     <AssemblyTitle>X Craft Launcher</AssemblyTitle>
     <Product>X Craft Launcher</Product>
     <Company>XCraft</Company>
@@ -39,7 +39,19 @@
     <DefineConstants>TRACE</DefineConstants>
   </PropertyGroup>
   <ItemGroup>
+    <PackageReference Include="Microsoft.Web.WebView2" Version="1.0.4402.50" GeneratePathProperty="true" ExcludeAssets="all" />
+  </ItemGroup>
+  <ItemGroup>
+    <Reference Include="Microsoft.Web.WebView2.Core">
+      <HintPath>$(PkgMicrosoft_Web_WebView2)\lib\net462\Microsoft.Web.WebView2.Core.dll</HintPath>
+      <Private>False</Private>
+    </Reference>
+    <Reference Include="Microsoft.Web.WebView2.Wpf">
+      <HintPath>$(PkgMicrosoft_Web_WebView2)\lib\net462\Microsoft.Web.WebView2.Wpf.dll</HintPath>
+      <Private>False</Private>
+    </Reference>
     <Reference Include="System" />
+    <Reference Include="Microsoft.VisualBasic" />
     <Reference Include="System.Core" />
     <Reference Include="System.Data" />
     <Reference Include="System.Drawing" />
@@ -48,6 +60,7 @@
     <Reference Include="System.Management" />
     <Reference Include="System.Net.Http" />
     <Reference Include="System.Runtime.Serialization" />
+    <Reference Include="System.Security" />
     <Reference Include="System.Web.Extensions" />
     <Reference Include="System.Xaml" />
     <Reference Include="System.Xml" />
@@ -59,7 +72,61 @@
   </ItemGroup>
   <ItemGroup>
     <Resource Include="Assets\XCraft.ico" />
+    <Resource Include="Assets\Twilight.png" />
+    <Resource Include="Assets\Coast.png" />
+    <Resource Include="Assets\LaunchSquare.jpg" />
+    <Resource Include="Assets\Instances\*.png" />
+    <Resource Include="Assets\Skins\*.png" />
+    <EmbeddedResource Include="data\zh-names.json">
+      <LogicalName>XCraft.Data.zh-names.json</LogicalName>
+    </EmbeddedResource>
     <Content Include="data\zh-names.json">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </Content>
+    <EmbeddedResource Include="$(PkgMicrosoft_Web_WebView2)\lib\net462\Microsoft.Web.WebView2.Core.dll">
+      <LogicalName>WebView2.Microsoft.Web.WebView2.Core.dll</LogicalName>
+    </EmbeddedResource>
+    <EmbeddedResource Include="$(PkgMicrosoft_Web_WebView2)\lib\net462\Microsoft.Web.WebView2.Wpf.dll">
+      <LogicalName>WebView2.Microsoft.Web.WebView2.Wpf.dll</LogicalName>
+    </EmbeddedResource>
+    <EmbeddedResource Include="$(PkgMicrosoft_Web_WebView2)\runtimes\win-x64\native\WebView2Loader.dll">
+      <LogicalName>WebView2.x64.WebView2Loader.dll</LogicalName>
+    </EmbeddedResource>
+    <EmbeddedResource Include="$(PkgMicrosoft_Web_WebView2)\runtimes\win-x86\native\WebView2Loader.dll">
+      <LogicalName>WebView2.x86.WebView2Loader.dll</LogicalName>
+    </EmbeddedResource>
+    <EmbeddedResource Include="$(PkgMicrosoft_Web_WebView2)\runtimes\win-arm64\native\WebView2Loader.dll">
+      <LogicalName>WebView2.arm64.WebView2Loader.dll</LogicalName>
+    </EmbeddedResource>
+    <EmbeddedResource Include="$(PkgMicrosoft_Web_WebView2)\LICENSE.txt">
+      <LogicalName>WebView2.LICENSE.txt</LogicalName>
+    </EmbeddedResource>
+    <EmbeddedResource Include="$(PkgMicrosoft_Web_WebView2)\NOTICE.txt">
+      <LogicalName>WebView2.NOTICE.txt</LogicalName>
+    </EmbeddedResource>
+    <Content Include="$(PkgMicrosoft_Web_WebView2)\LICENSE.txt;$(PkgMicrosoft_Web_WebView2)\NOTICE.txt">
+      <Link>ThirdParty\WebView2\%(Filename)%(Extension)</Link>
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </Content>
+    <EmbeddedResource Include="ThirdParty\Terracotta\windows-x64\terracotta.exe">
+      <LogicalName>Terracotta.windows-x64.terracotta.exe</LogicalName>
+    </EmbeddedResource>
+    <EmbeddedResource Include="ThirdParty\Terracotta\windows-x64\VCRUNTIME140.DLL">
+      <LogicalName>Terracotta.windows-x64.VCRUNTIME140.DLL</LogicalName>
+    </EmbeddedResource>
+    <EmbeddedResource Include="ThirdParty\Terracotta\windows-arm64\terracotta.exe">
+      <LogicalName>Terracotta.windows-arm64.terracotta.exe</LogicalName>
+    </EmbeddedResource>
+    <EmbeddedResource Include="ThirdParty\Terracotta\windows-arm64\VCRUNTIME140.DLL">
+      <LogicalName>Terracotta.windows-arm64.VCRUNTIME140.DLL</LogicalName>
+    </EmbeddedResource>
+    <EmbeddedResource Include="ThirdParty\Terracotta\LICENSE.txt">
+      <LogicalName>Terracotta.license.LICENSE.txt</LogicalName>
+    </EmbeddedResource>
+    <EmbeddedResource Include="ThirdParty\Terracotta\NOTICE.txt">
+      <LogicalName>Terracotta.license.NOTICE.txt</LogicalName>
+    </EmbeddedResource>
+    <Content Include="ThirdParty\Terracotta\LICENSE.txt;ThirdParty\Terracotta\NOTICE.txt">
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
     </Content>
   </ItemGroup>
@@ -68,6 +135,13 @@
       <Generator>MSBuild:Compile</Generator>
       <SubType>Designer</SubType>
     </ApplicationDefinition>
+    <Page Include="Themes\Twilight.xaml" />
+    <Page Include="Themes\Coast.xaml" />
+    <Page Include="Themes\Artwork.xaml" />
+    <Page Include="Themes\Controls.xaml" />
+    <Compile Include="Themes\Motion.cs" />
+    <Compile Include="Themes\SearchThumbnail.cs" />
+    <Compile Include="Views\UiProgress.cs" />
     <Page Include="MainWindow.xaml">
       <Generator>MSBuild:Compile</Generator>
       <SubType>Designer</SubType>
@@ -81,6 +155,13 @@
       <SubType>Designer</SubType>
     </Page>
     <Page Include="Views\MultiWarnWindow.xaml">
+      <SubType>Designer</SubType>
+    </Page>
+    <Page Include="Views\AccountView.xaml">
+      <Generator>MSBuild:Compile</Generator>
+    </Page>
+    <Page Include="Views\ConfirmWindow.xaml">
+      <Generator>MSBuild:Compile</Generator>
       <SubType>Designer</SubType>
     </Page>
     <Page Include="LoginWindow.xaml">
@@ -103,15 +184,27 @@
       <DependentUpon>MultiWarnWindow.xaml</DependentUpon>
       <SubType>Code</SubType>
     </Compile>
+    <Compile Include="Views\AccountView.xaml.cs">
+      <DependentUpon>AccountView.xaml</DependentUpon>
+    </Compile>
+    <Compile Include="Views\ConfirmWindow.xaml.cs">
+      <DependentUpon>ConfirmWindow.xaml</DependentUpon>
+      <SubType>Code</SubType>
+    </Compile>
     <Compile Include="App.xaml.cs">
       <DependentUpon>App.xaml</DependentUpon>
       <SubType>Code</SubType>
     </Compile>
+    <Compile Include="Views\FolderPicker.cs" />
     <Compile Include="MainWindow.xaml.cs">
       <DependentUpon>MainWindow.xaml</DependentUpon>
       <SubType>Code</SubType>
     </Compile>
     <Compile Include="Core\Account.cs" />
+    <Compile Include="Core\AccountAvatarLoader.cs" />
+    <Compile Include="Views\SkinModelPreview.cs" />
+    <Compile Include="Core\OfflineSkinServer.cs" />
+    <Compile Include="Core\CrashAi.cs" />
     <Compile Include="Core\AppLog.cs" />
     <Compile Include="Core\Config.cs" />
     <Compile Include="Core\CrashAnalyzer.cs" />
@@ -122,6 +215,7 @@
     <Compile Include="Core\GameDownloader.cs" />
     <Compile Include="Core\GameVersion.cs" />
     <Compile Include="Core\InstanceExporter.cs" />
+    <Compile Include="Core\InstanceResources.cs" />
     <Compile Include="Core\JavaFinder.cs" />
     <Compile Include="Core\JdkInstaller.cs" />
     <Compile Include="Core\Json.cs" />
@@ -150,6 +244,9 @@
     <Compile Include="Core\SelfTest.cs" />
     <Compile Include="Core\ResourceCatalog.cs" />
     <Compile Include="Core\TaskProgress.cs" />
+    <Compile Include="Core\Terracotta.cs" />
+    <Compile Include="Core\TerracottaBroker.cs" />
+    <Compile Include="Core\EmbeddedWebView.cs" />
     <Compile Include="Core\ZhNames.cs" />
     <Compile Include="Core\SkinSiteAuth.cs" />
     <Compile Include="Core\VersionIntegrity.cs" />

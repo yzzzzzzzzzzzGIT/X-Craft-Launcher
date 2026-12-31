@@ -45,6 +45,8 @@ namespace XCraft.Core
         private const string AdoptiumApi = "https://api.adoptium.net/v3/assets/latest";
         private const string AdoptiumBinary = "https://api.adoptium.net/v3/binary/latest";
         private const string MojangRuntime = "https://launchermeta.mojang.com/v1/products/java-runtime/2ec0cc96c44e5a76b9c8b7c39df7210883d12871/all.json";
+        private const string ZuluPackages = "https://api.azul.com/metadata/v1/zulu/packages/";
+        private static readonly object InstallDirectoryLock = new object();
 
         private static readonly Dictionary<string, int> MojangComponents = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase)
         {
@@ -66,6 +68,18 @@ namespace XCraft.Core
 
         public static string JavaHomeFor(int major) => Path.Combine(RuntimeRoot, "jdk" + major);
 
+        internal static string JavaHomeFor(int major, string distribution)
+        {
+            string home = JavaHomeFor(major);
+            switch (distribution)
+            {
+                case "temurin": return home + "-temurin";
+                case "zulu": return home + "-zulu";
+                case "mojang": return home + "-mojang";
+                default: return home;
+            }
+        }
+
         // ------------------------------------------------------------ 版本要求
 
         /// <summary>
@@ -76,6 +90,7 @@ namespace XCraft.Core
         {
             int major, minor, patch;
             if (!ParseMc(mcVersion, out major, out minor, out patch)) return 8;
+            if (major >= 26) return 25;
             if (major > 1) return 21;
             if (minor >= 21) return 21;
             if (minor == 20 && patch >= 5) return 21;
@@ -206,6 +221,54 @@ namespace XCraft.Core
 
         // ------------------------------------------------------------ 安装
 
+        internal static JdkPackage FindZulu(int major)
+        {
+            string url = ZuluPackages + "?java_version=" + major + "&os=windows&arch=x86_64&archive_type=zip"
+                + "&java_package_type=jdk&javafx_bundled=false&release_status=ga&availability_types=CA&latest=true";
+            string response = Downloader.GetStringWithHeader(url, "Accept", "application/json");
+            var packages = Json.Arr(Json.Ser.DeserializeObject(response)) ?? Array.Empty<object>();
+            foreach (object item in packages)
+            {
+                var node = Json.Obj(item);
+                string name = Json.GetStr(node, "name");
+                string link = Json.GetStr(node, "download_url");
+                if (name == null || !name.Contains("-ca-jdk") || !name.EndsWith("-win_x64.zip", StringComparison.Ordinal)
+                    || !Uri.TryCreate(link, UriKind.Absolute, out Uri uri)
+                    || uri.Scheme != Uri.UriSchemeHttps || uri.Host != "cdn.azul.com") continue;
+
+                return new JdkPackage { Vendor = "Azul Zulu", Major = major, Name = name, Url = link, FileName = name };
+            }
+            return null;
+        }
+
+        internal static async Task<JdkInstallResult> InstallDistributionAsync(int major, string distribution,
+            Action<double> progress, Action<string> log, CancellationToken ct)
+        {
+            if (distribution == "auto") return await InstallBestAsync(major, progress, log, ct).ConfigureAwait(false);
+
+            JdkPackage package;
+            switch (distribution)
+            {
+                case "temurin":
+                    package = TemurinDirectPackage(major);
+                    break;
+                case "zulu":
+                    package = FindZulu(major);
+                    break;
+                case "mojang":
+                    package = ListMojang().FirstOrDefault(p => p.Major == major);
+                    break;
+                default:
+                    throw new ArgumentOutOfRangeException(nameof(distribution));
+            }
+            ct.ThrowIfCancellationRequested();
+            if (package == null)
+                return new JdkInstallResult { Message = "此发行版没有 Java " + major + " 的 Windows x64 下载包。" };
+
+            string target = JavaHomeFor(major, distribution);
+            return await InstallIntoAsync(package, target, progress, log, ct).ConfigureAwait(false);
+        }
+
         /// <summary>
         /// 某个大版本的候选包，按优先级：Adoptium assets 接口 → Adoptium 直链 → Mojang 官方运行时。
         /// Adoptium 的 assets 接口对 Java 25 正常返回（release jdk-25.0.5+8）；直链再保一层底，
@@ -222,16 +285,7 @@ namespace XCraft.Core
             {
             }
 
-            result.Add(new JdkPackage
-            {
-                Vendor = "Adoptium",
-                Major = major,
-                Name = "Temurin JDK " + major + " GA（直链）",
-                Url = DirectUrl(major),
-                Size = 0,
-                FileName = "TemurinJDK" + major + ".zip",
-                Component = "temurin-jdk" + major
-            });
+            result.Add(TemurinDirectPackage(major));
 
             try
             {
@@ -246,10 +300,28 @@ namespace XCraft.Core
             return result;
         }
 
+        private static JdkPackage TemurinDirectPackage(int major) => new JdkPackage
+        {
+            Vendor = "Adoptium",
+            Major = major,
+            Name = "Temurin JDK " + major + " GA（直链）",
+            Url = DirectUrl(major),
+            FileName = "TemurinJDK" + major + ".zip",
+            Component = "temurin-jdk" + major
+        };
+
         /// <summary>依次试候选源，第一个成功的算数；全失败时把每条的原因拼出来。</summary>
         public static async Task<JdkInstallResult> InstallBestAsync(int major, Action<double> progress,
             Action<string> log, CancellationToken ct)
         {
+            ct.ThrowIfCancellationRequested();
+            string installed = FindJavaExe(JavaHomeFor(major));
+            if (installed != null)
+            {
+                progress?.Invoke(100);
+                return new JdkInstallResult { Ok = true, JavaPath = installed, Directory = JavaHomeFor(major),
+                    Message = "已安装 Java " + major };
+            }
             List<JdkPackage> candidates = Candidates(major);
             var failures = new List<string>();
             foreach (JdkPackage package in candidates)
@@ -275,16 +347,27 @@ namespace XCraft.Core
         {
             if (package == null || string.IsNullOrEmpty(package.Url))
                 return Task.FromResult(new JdkInstallResult { Ok = false, Message = "没有可下载的 Java 包" });
-            if (string.Equals(package.Vendor, "Mojang", StringComparison.OrdinalIgnoreCase))
-                return InstallMojangAsync(package, progress, log, ct);
-            return InstallZipAsync(package, progress, log, ct);
+            return InstallIntoAsync(package, JavaHomeFor(package.Major), progress, log, ct);
         }
 
-        private static async Task<JdkInstallResult> InstallZipAsync(JdkPackage package, Action<double> progress,
+        private static Task<JdkInstallResult> InstallIntoAsync(JdkPackage package, string target, Action<double> progress,
             Action<string> log, CancellationToken ct)
         {
-            string target = JavaHomeFor(package.Major);
-            string temp = Path.Combine(RuntimeRoot, "download", package.FileName ?? ("jdk" + package.Major + ".zip"));
+            ct.ThrowIfCancellationRequested();
+            string existing = FindJavaExe(target);
+            if (existing != null)
+                return Task.FromResult(new JdkInstallResult { Ok = true, JavaPath = existing, Directory = target,
+                    Message = "已安装到 " + target });
+            if (string.Equals(package.Vendor, "Mojang", StringComparison.OrdinalIgnoreCase))
+                return InstallMojangAsync(package, target, progress, log, ct);
+            return InstallZipAsync(package, target, progress, log, ct);
+        }
+
+        private static async Task<JdkInstallResult> InstallZipAsync(JdkPackage package, string target, Action<double> progress,
+            Action<string> log, CancellationToken ct)
+        {
+            string temp = Path.Combine(RuntimeRoot, "download", Guid.NewGuid().ToString("N") + ".zip");
+            string staging = Path.Combine(RuntimeRoot, "download", Guid.NewGuid().ToString("N"));
             try
             {
                 Directory.CreateDirectory(Path.GetDirectoryName(temp));
@@ -319,23 +402,15 @@ namespace XCraft.Core
                         };
                 }
 
-                if (Directory.Exists(target)) Directory.Delete(target, true);
-
-                string staging = target + ".tmp";
-                if (Directory.Exists(staging)) Directory.Delete(staging, true);
+                ct.ThrowIfCancellationRequested();
                 ZipFile.ExtractToDirectory(temp, staging);
+                ct.ThrowIfCancellationRequested();
                 string root = PickJdkRoot(staging);
-                Directory.CreateDirectory(Path.GetDirectoryName(target));
-                if (!string.Equals(root, staging, StringComparison.OrdinalIgnoreCase))
-                    Directory.Move(root, target);
-                else
-                    Directory.Move(staging, target);
-                if (Directory.Exists(staging)) SafeDelete(staging);
-
+                if (FindJavaExe(root) == null) throw new IOException("Java 压缩包缺少 bin\\javaw.exe。");
+                PublishRuntime(root, target);
                 string javaw = FindJavaExe(target);
                 progress?.Invoke(100);
                 log?.Invoke("完成：" + (javaw ?? target));
-                try { File.Delete(temp); } catch { }
 
                 return new JdkInstallResult
                 {
@@ -345,24 +420,34 @@ namespace XCraft.Core
                     Message = javaw != null ? "已安装到 " + target : "解压完成但找不到 bin\\javaw.exe"
                 };
             }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested)
+            {
+                throw;
+            }
             catch (Exception ex)
             {
                 return new JdkInstallResult { Ok = false, Message = "下载 / 解压失败：" + ex.Message };
             }
+            finally
+            {
+                SafeDelete(staging);
+                try { File.Delete(temp); }
+                catch (IOException) { }
+                catch (UnauthorizedAccessException) { }
+            }
         }
 
-        private static async Task<JdkInstallResult> InstallMojangAsync(JdkPackage package, Action<double> progress,
+        private static async Task<JdkInstallResult> InstallMojangAsync(JdkPackage package, string target, Action<double> progress,
             Action<string> log, CancellationToken ct)
         {
-            string target = JavaHomeFor(package.Major);
+            string staging = Path.Combine(RuntimeRoot, "download", Guid.NewGuid().ToString("N"));
             try
             {
                 var root = Json.ParseText(Downloader.GetString(package.Url));
                 var files = Json.GetObj(root, "files");
                 if (files == null) return new JdkInstallResult { Ok = false, Message = "Mojang 运行时清单为空" };
 
-                if (Directory.Exists(target)) Directory.Delete(target, true);
-                Directory.CreateDirectory(target);
+                Directory.CreateDirectory(staging);
 
                 var work = new List<KeyValuePair<string, string>>();
                 foreach (var pair in files)
@@ -377,12 +462,15 @@ namespace XCraft.Core
                 foreach (var item in work)
                 {
                     ct.ThrowIfCancellationRequested();
-                    string dest = Path.Combine(target, item.Key.Replace('/', '\\'));
+                    string dest = Path.Combine(staging, item.Key.Replace('/', '\\'));
                     await Downloader.DownloadAsync(item.Value, dest, null, ct).ConfigureAwait(false);
                     done++;
                     progress?.Invoke(done * 100.0 / work.Count);
                 }
 
+                ct.ThrowIfCancellationRequested();
+                if (FindJavaExe(staging) == null) throw new IOException("Java 运行时缺少 bin\\javaw.exe。");
+                PublishRuntime(staging, target);
                 string javaw = FindJavaExe(target);
                 log?.Invoke(string.Format("Mojang 运行时 {0}：{1} 个文件 → {2}", package.Name, work.Count, target));
                 return new JdkInstallResult
@@ -393,9 +481,27 @@ namespace XCraft.Core
                     Message = javaw != null ? "已安装 Mojang 运行时 " + package.Name : "清单下载完成但找不到 javaw.exe"
                 };
             }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested)
+            {
+                throw;
+            }
             catch (Exception ex)
             {
                 return new JdkInstallResult { Ok = false, Message = "Mojang 运行时下载失败：" + ex.Message };
+            }
+            finally
+            {
+                SafeDelete(staging);
+            }
+        }
+
+        private static void PublishRuntime(string staging, string target)
+        {
+            lock (InstallDirectoryLock)
+            {
+                if (FindJavaExe(target) != null) return;
+                if (Directory.Exists(target)) Directory.Delete(target, true);
+                Directory.Move(staging, target);
             }
         }
 
@@ -553,14 +659,18 @@ namespace XCraft.Core
             if (!Directory.Exists(RuntimeRoot)) return list;
             try
             {
-                foreach (string exe in Directory.GetFiles(RuntimeRoot, "javaw.exe", SearchOption.AllDirectories))
+                foreach (string directory in Directory.GetDirectories(RuntimeRoot, "jdk*"))
                 {
-                    string home = Path.GetDirectoryName(Path.GetDirectoryName(exe));
-                    int major = 0;
-                    string folder = Path.GetFileName(home ?? "");
-                    if (folder.StartsWith("jdk", StringComparison.OrdinalIgnoreCase))
-                        int.TryParse(folder.Substring(3), out major);
-                    list.Add(new JavaEntry { Path = exe, Version = "内置 " + (folder.Length > 0 ? folder : "jdk"), Major = major });
+                    string folder = Path.GetFileName(directory);
+                    string[] parts = folder.Substring(3).Split(new[] { '-' }, 2);
+                    if (!int.TryParse(parts[0], out int major)) continue;
+                    string label = parts.Length == 1 ? "内置 " + folder
+                        : parts[1] == "temurin" ? "Eclipse Temurin"
+                        : parts[1] == "zulu" ? "Azul Zulu"
+                        : parts[1] == "mojang" ? "Mojang" : null;
+                    if (label == null) continue;
+                    string exe = FindJavaExe(directory);
+                    if (exe != null) list.Add(new JavaEntry { Path = exe, Version = label, Major = major });
                 }
             }
             catch

@@ -2,561 +2,824 @@
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:shell="clr-namespace:System.Windows.Shell;assembly=PresentationFramework"
-        Title="X Craft Launcher" Height="760" Width="1080"
-        MinHeight="640" MinWidth="940"
-        WindowStyle="None" ResizeMode="CanResize"
-        Background="{StaticResource BgBrush}"
-        FontFamily="Microsoft YaHei UI"
-        Icon="/Assets/XCraft.ico"
-        WindowStartupLocation="CenterScreen"
-        UseLayoutRounding="True" SnapsToDevicePixels="True">
+        xmlns:ui="clr-namespace:XCraft.Themes"
+        Title="X Craft Launcher" Width="1152" Height="784" MinHeight="640" MinWidth="940"
+        WindowStyle="None" ResizeMode="CanResize" WindowStartupLocation="CenterScreen"
+        Background="{DynamicResource BgBrush}" Foreground="{DynamicResource TextBrush}"
+        AllowDrop="True" PreviewDragEnter="Files_DragOver" PreviewDragOver="Files_DragOver" PreviewDrop="Files_Drop"
+        FontFamily="{StaticResource InterfaceFont}" FontSize="13" Icon="/Assets/XCraft.ico"
+        TextOptions.TextFormattingMode="Display" UseLayoutRounding="True" SnapsToDevicePixels="True"
+        ui:Motion.SmoothScroll="True">
+    <Window.Resources>
+        <ImageBrush x:Key="LaunchBackdrop" ImageSource="/Assets/LaunchSquare.jpg" Stretch="UniformToFill" />
+        <LinearGradientBrush x:Key="LaunchBottomShade" StartPoint="0,0.30" EndPoint="0,1">
+            <GradientStop Color="#00111223" Offset="0" />
+            <GradientStop Color="#47111223" Offset="0.45" />
+            <GradientStop Color="#CF111223" Offset="1" />
+        </LinearGradientBrush>
+        <Style x:Key="GameDirectoryMenu" TargetType="ContextMenu">
+            <Setter Property="OverridesDefaultStyle" Value="True" />
+            <Setter Property="Foreground" Value="{DynamicResource TextBrush}" />
+            <Setter Property="MinWidth" Value="174" />
+            <Setter Property="HasDropShadow" Value="True" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="ContextMenu">
+                        <Border Background="{DynamicResource PopupBrush}" BorderBrush="{DynamicResource InputLineBrush}"
+                                BorderThickness="1" CornerRadius="10" Padding="5" SnapsToDevicePixels="True">
+                            <ItemsPresenter KeyboardNavigation.DirectionalNavigation="Cycle" />
+                        </Border>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+        <Style x:Key="GameDirectoryMenuItem" TargetType="MenuItem">
+            <Setter Property="OverridesDefaultStyle" Value="True" />
+            <Setter Property="Foreground" Value="{DynamicResource TextBrush}" />
+            <Setter Property="Padding" Value="9,7" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="MenuItem">
+                        <Border x:Name="Row" Background="Transparent" CornerRadius="6" Padding="{TemplateBinding Padding}">
+                            <DockPanel>
+                                <ContentPresenter DockPanel.Dock="Left" ContentSource="Icon" Width="17" Margin="0,0,7,0"
+                                                  VerticalAlignment="Center" />
+                                <ContentPresenter ContentSource="Header" RecognizesAccessKey="True" VerticalAlignment="Center" />
+                            </DockPanel>
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsHighlighted" Value="True">
+                                <Setter TargetName="Row" Property="Background" Value="{DynamicResource CardHoverBrush}" />
+                            </Trigger>
+                            <Trigger Property="IsEnabled" Value="False">
+                                <Setter TargetName="Row" Property="Opacity" Value="0.45" />
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+        <DataTemplate x:Key="InstalledVersionRow">
+            <DockPanel>
+                <Image DockPanel.Dock="Left" Width="32" Height="32" Source="{Binding IconPath}" Margin="0,0,10,0"
+                       RenderOptions.BitmapScalingMode="NearestNeighbor" />
+                <StackPanel VerticalAlignment="Center">
+                    <TextBlock Text="{Binding DisplayName}" Foreground="{DynamicResource TextBrush}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" ToolTip="{Binding Id}" />
+                    <StackPanel Orientation="Horizontal" Margin="0,4,0,0">
+                        <Border Style="{StaticResource Pill}" Padding="5,1" Margin="0,0,5,0">
+                            <TextBlock Text="{Binding EditionLabel}" FontSize="10.5" />
+                        </Border>
+                        <TextBlock Text="{Binding Loader}" Style="{StaticResource Caption}" FontSize="11" VerticalAlignment="Center" />
+                    </StackPanel>
+                </StackPanel>
+            </DockPanel>
+        </DataTemplate>
+        <ContextMenu x:Key="GameInstanceMenu" Style="{StaticResource GameDirectoryMenu}"
+                     DataContext="{Binding PlacementTarget.DataContext, RelativeSource={RelativeSource Self}}">
+            <MenuItem Header="打开实例目录" Tag="{Binding}" Style="{StaticResource GameDirectoryMenuItem}" Click="OpenInstance_Click" />
+            <MenuItem Header="更改实例" Tag="{Binding}" Style="{StaticResource GameDirectoryMenuItem}" Click="ModifyInstance_Click" />
+            <Separator Margin="6,4" Background="{DynamicResource LineBrush}" />
+            <MenuItem Header="移除实例…" Tag="{Binding}" Style="{StaticResource GameDirectoryMenuItem}" Click="RemoveInstance_Click"
+                      Foreground="{DynamicResource DangerBrush}" />
+        </ContextMenu>
+    </Window.Resources>
     <shell:WindowChrome.WindowChrome>
         <shell:WindowChrome CaptionHeight="0" ResizeBorderThickness="6"
-                            CornerRadius="0" GlassFrameThickness="0" UseAeroCaptionButtons="False" />
+                            CornerRadius="6" GlassFrameThickness="0" UseAeroCaptionButtons="False" />
     </shell:WindowChrome.WindowChrome>
 
-    <Border BorderBrush="{StaticResource LineBrush}" BorderThickness="1" Background="{StaticResource BgBrush}">
-        <Grid>
-            <Grid.RowDefinitions>
-                <RowDefinition Height="42" />
-                <RowDefinition Height="*" />
-                <RowDefinition Height="Auto" />
-                <RowDefinition Height="30" />
-            </Grid.RowDefinitions>
+    <Border x:Name="WindowFrame" Background="{DynamicResource BgBrush}" BorderBrush="{DynamicResource LineBrush}" BorderThickness="1" CornerRadius="6">
+        <Grid x:Name="ShellLayout" SizeChanged="Shell_SizeChanged">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="194" />
+                <ColumnDefinition Width="*" />
+            </Grid.ColumnDefinitions>
 
-            <!-- 标题栏 -->
-            <Grid Grid.Row="0" Background="#17171C" MouseLeftButtonDown="TitleBar_MouseDown">
-                <StackPanel Orientation="Horizontal" Margin="14,0,0,0" VerticalAlignment="Center">
-                    <Image Source="/Assets/XCraft.ico" Width="18" Height="18"
-                           RenderOptions.BitmapScalingMode="HighQuality" />
-                    <TextBlock Text="X Craft Launcher" FontSize="12.5" FontWeight="SemiBold"
-                               Margin="8,0,0,0" VerticalAlignment="Center" />
-                    <TextBlock Text="v1.0.0" FontSize="11" Foreground="{StaticResource SubBrush}"
-                               Margin="8,0,0,0" VerticalAlignment="Center" />
-                </StackPanel>
-
-                <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
-                    <Button Style="{StaticResource WinButton}" Click="Min_Click" ToolTip="最小化">
-                        <TextBlock Text="─" FontSize="12" />
-                    </Button>
-                    <Button Style="{StaticResource WinButton}" Click="Max_Click" ToolTip="最大化">
-                        <TextBlock Text="☐" FontSize="11" />
-                    </Button>
-                    <Button Style="{StaticResource CloseButton}" Click="Close_Click" ToolTip="关闭">
-                        <TextBlock Text="✕" FontSize="12" />
-                    </Button>
-                </StackPanel>
-            </Grid>
-
-            <Grid Grid.Row="1">
-                <Grid.ColumnDefinitions>
-                    <ColumnDefinition Width="78" />
-                    <ColumnDefinition Width="*" />
-                </Grid.ColumnDefinitions>
-
-                <!-- 左侧导航 -->
-                <Border Grid.Column="0" Background="#17171C" BorderBrush="{StaticResource LineBrush}"
-                        BorderThickness="0,0,1,0">
-                    <Grid>
-                        <Grid.RowDefinitions>
-                            <RowDefinition Height="Auto" />
-                            <RowDefinition Height="*" />
-                            <RowDefinition Height="Auto" />
-                        </Grid.RowDefinitions>
-
-                        <StackPanel Grid.Row="0" Margin="0,14,0,10">
-                            <RadioButton x:Name="NavHome" Style="{StaticResource NavButton}" GroupName="nav"
-                                         IsChecked="True" Tag="home" Checked="Nav_Checked">
-                                <StackPanel>
-                                    <Path Data="M2,7 L7,1 L12,7 M3.5,6 V12.5 H10.5 V6"
-                                          Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=RadioButton}}"
-                                          StrokeThickness="1.5" HorizontalAlignment="Center" />
-                                    <TextBlock Text="主页" FontSize="11" Margin="0,5,0,0" HorizontalAlignment="Center"
-                                               Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=RadioButton}}" />
-                                </StackPanel>
-                            </RadioButton>
-
-                            <RadioButton x:Name="NavInstance" Style="{StaticResource NavButton}" GroupName="nav"
-                                         Tag="instance" Checked="Nav_Checked">
-                                <StackPanel>
-                                    <Path Data="M2,2 H6 V6 H2 Z M8,2 H12 V6 H8 Z M2,8 H6 V12 H2 Z M8,8 H12 V12 H8 Z"
-                                          Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=RadioButton}}"
-                                          StrokeThickness="1.3" HorizontalAlignment="Center" />
-                                    <TextBlock Text="实例" FontSize="11" Margin="0,5,0,0" HorizontalAlignment="Center"
-                                               Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=RadioButton}}" />
-                                </StackPanel>
-                            </RadioButton>
-
-                            <RadioButton x:Name="NavOnline" Style="{StaticResource NavButton}" GroupName="nav"
-                                         Tag="online" Checked="Nav_Checked">
-                                <StackPanel>
-                                    <Grid Width="14" Height="14">
-                                        <Ellipse Width="4.2" Height="4.2" HorizontalAlignment="Left" VerticalAlignment="Center"
-                                                 StrokeThickness="1.4"
-                                                 Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=RadioButton}}" />
-                                        <Ellipse Width="4.2" Height="4.2" HorizontalAlignment="Right" VerticalAlignment="Center"
-                                                 StrokeThickness="1.4"
-                                                 Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=RadioButton}}" />
-                                        <Rectangle Width="5" Height="1.4" VerticalAlignment="Center" HorizontalAlignment="Center"
-                                                   Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=RadioButton}}" />
-                                    </Grid>
-                                    <TextBlock Text="联机" FontSize="11" Margin="0,5,0,0" HorizontalAlignment="Center"
-                                               Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=RadioButton}}" />
-                                </StackPanel>
-                            </RadioButton>
-
-                            <RadioButton x:Name="NavDownload" Style="{StaticResource NavButton}" GroupName="nav"
-                                         Tag="download" Checked="Nav_Checked">
-                                <StackPanel>
-                                    <Path Data="M7,1 V9 M3,6 L7,10 L11,6 M1,12.5 H13"
-                                          Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=RadioButton}}"
-                                          StrokeThickness="1.6" HorizontalAlignment="Center" />
-                                    <TextBlock Text="下载" FontSize="11" Margin="0,5,0,0" HorizontalAlignment="Center"
-                                               Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=RadioButton}}" />
-                                </StackPanel>
-                            </RadioButton>
-
-                            <RadioButton x:Name="NavSettings" Style="{StaticResource NavButton}" GroupName="nav"
-                                         Tag="settings" Checked="Nav_Checked">
-                                <StackPanel>
-                                    <Path Data="M1,3 H13 M1,7 H13 M1,11 H13"
-                                          Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=RadioButton}}"
-                                          StrokeThickness="1.6" HorizontalAlignment="Center" />
-                                    <TextBlock Text="设置" FontSize="11" Margin="0,5,0,0" HorizontalAlignment="Center"
-                                               Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=RadioButton}}" />
-                                </StackPanel>
-                            </RadioButton>
-
-                            <RadioButton x:Name="NavAbout" Style="{StaticResource NavButton}" GroupName="nav"
-                                         Tag="about" Checked="Nav_Checked">
-                                <StackPanel>
-                                    <Grid Width="14" Height="14">
-                                        <Ellipse Width="13" Height="13" StrokeThickness="1.6"
-                                                 Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=RadioButton}}" />
-                                        <TextBlock Text="i" FontSize="9" FontWeight="Bold" HorizontalAlignment="Center"
-                                                   VerticalAlignment="Center"
-                                                   Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=RadioButton}}" />
-                                    </Grid>
-                                    <TextBlock Text="关于" FontSize="11" Margin="0,5,0,0" HorizontalAlignment="Center"
-                                               Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=RadioButton}}" />
-                                </StackPanel>
-                            </RadioButton>
+            <!-- 侧栏在页面切换时保持静止，账户菜单贴近当前玩家。 -->
+            <Border Background="{DynamicResource SidebarBrush}" BorderBrush="{DynamicResource LineBrush}" BorderThickness="0,0,1,0">
+                <DockPanel>
+                    <Grid DockPanel.Dock="Top" Height="90" Background="Transparent" MouseLeftButtonDown="TitleBar_MouseDown">
+                        <StackPanel Orientation="Horizontal" Margin="24,0,0,0" VerticalAlignment="Center">
+                            <Control Width="36" Height="36" Template="{StaticResource BrandMark}" Focusable="False" />
+                            <StackPanel Margin="10,0,0,1">
+                                <TextBlock Text="X Craft" FontSize="21" FontFamily="Segoe UI" FontWeight="Bold" />
+                                <TextBlock Text="Launcher" FontFamily="Segoe UI" FontSize="11" FontWeight="SemiBold"
+                                           Foreground="{DynamicResource MutedBrush}" />
+                            </StackPanel>
                         </StackPanel>
-
-                        <TextBlock Grid.Row="2" Text="XCraft" FontSize="10" Foreground="#3E3E4C"
-                                   HorizontalAlignment="Center" Margin="0,0,0,10" />
                     </Grid>
-                </Border>
+                    <Grid DockPanel.Dock="Bottom" Margin="14,10,14,16">
+                        <Border Height="1" Background="{DynamicResource LineBrush}" VerticalAlignment="Top" Margin="6,0" />
+                        <Button x:Name="SidebarAccountButton" Click="AccountSettings_Click" Margin="0,12,0,0" Height="70" Cursor="Hand"
+                                      Foreground="{DynamicResource TextBrush}" FocusVisualStyle="{StaticResource FocusRing}"
+                                      AutomationProperties.Name="账户" ToolTip="打开账户页">
+                            <Button.Template>
+                                <ControlTemplate TargetType="Button">
+                                    <Border x:Name="AccountSurface" Background="Transparent" CornerRadius="12" Padding="7,0">
+                                        <ContentPresenter VerticalAlignment="Center" />
+                                    </Border>
+                                    <ControlTemplate.Triggers>
+                                        <Trigger Property="IsMouseOver" Value="True">
+                                            <Setter TargetName="AccountSurface" Property="Background" Value="{DynamicResource CardHoverBrush}" />
+                                        </Trigger>
+                                        <DataTrigger Binding="{Binding Tag, RelativeSource={RelativeSource TemplatedParent}}" Value="True">
+                                            <Setter TargetName="AccountSurface" Property="Background" Value="{DynamicResource AccentTintBrush}" />
+                                        </DataTrigger>
+                                    </ControlTemplate.Triggers>
+                                </ControlTemplate>
+                            </Button.Template>
+                            <DockPanel>
+                                <Border Background="{DynamicResource ControlBrush}" Width="57" Height="57" CornerRadius="13">
+                                    <Image x:Name="AccountAvatar" Width="51" Height="51" RenderOptions.BitmapScalingMode="NearestNeighbor" />
+                                </Border>
+                                <StackPanel Margin="10,0,5,0" VerticalAlignment="Center">
+                                    <TextBlock x:Name="AccountName" Text="Steve" FontWeight="SemiBold" FontSize="14"
+                                               TextTrimming="CharacterEllipsis" />
+                                    <TextBlock x:Name="AccountTypeText" Style="{StaticResource Caption}" FontSize="11.5" Margin="0,1,0,0" />
+                                </StackPanel>
+                            </DockPanel>
+                        </Button>
+                    </Grid>
+                    <StackPanel DockPanel.Dock="Bottom">
+                    <Border Height="1" Background="{DynamicResource LineBrush}" Margin="20,0,20,8" />
+                    <RadioButton x:Name="NavSettings" GroupName="nav" Tag="settings" Checked="Nav_Checked"
+                                 Style="{StaticResource NavButton}" AutomationProperties.Name="设置">
+                        <DockPanel>
+                            <Path Style="{StaticResource NavIcon}" Data="{StaticResource CogIcon}" />
+                            <TextBlock Text="设置" VerticalAlignment="Center" />
+                        </DockPanel>
+                    </RadioButton>
+                    <RadioButton x:Name="NavAbout" GroupName="nav" Tag="about" Checked="Nav_Checked"
+                                 Style="{StaticResource NavButton}" AutomationProperties.Name="关于">
+                        <DockPanel>
+                            <Path Style="{StaticResource NavIcon}" Data="{StaticResource InfoIcon}" />
+                            <TextBlock Text="关于" VerticalAlignment="Center" />
+                        </DockPanel>
+                    </RadioButton>
+                    </StackPanel>
+                    <StackPanel>
+                    <RadioButton x:Name="NavHome" GroupName="nav" Tag="home" Checked="Nav_Checked" IsChecked="True"
+                                 Style="{StaticResource NavButton}" AutomationProperties.Name="游戏主页">
+                        <DockPanel>
+                            <Path Style="{StaticResource NavIcon}" Data="{StaticResource HomeIcon}" />
+                            <TextBlock Text="游戏主页" VerticalAlignment="Center" />
+                        </DockPanel>
+                    </RadioButton>
+                    <RadioButton x:Name="NavInstance" GroupName="nav" Tag="instance" Checked="Nav_Checked"
+                                 Style="{StaticResource NavButton}" AutomationProperties.Name="实例管理">
+                        <DockPanel>
+                            <Path Style="{StaticResource NavIcon}" Data="{StaticResource CubeIcon}" />
+                            <TextBlock Text="实例管理" VerticalAlignment="Center" />
+                        </DockPanel>
+                    </RadioButton>
+                    <RadioButton x:Name="NavDownload" GroupName="nav" Tag="download" Checked="Nav_Checked"
+                                 Style="{StaticResource NavButton}" AutomationProperties.Name="下载中心">
+                        <DockPanel>
+                            <Path Style="{StaticResource NavIcon}" Data="{StaticResource CloudIcon}" />
+                            <TextBlock Text="下载中心" VerticalAlignment="Center" />
+                        </DockPanel>
+                    </RadioButton>
+                    <RadioButton x:Name="NavOnline" GroupName="nav" Tag="online" Checked="Nav_Checked"
+                                 Style="{StaticResource NavButton}" AutomationProperties.Name="联机">
+                        <DockPanel>
+                            <Path Style="{StaticResource NavIcon}" Data="{StaticResource GlobeIcon}" />
+                            <TextBlock Text="联机" VerticalAlignment="Center" />
+                        </DockPanel>
+                    </RadioButton>
+                    </StackPanel>
+                </DockPanel>
+            </Border>
+            <Border x:Name="NavIndicator" Width="3" Height="18" CornerRadius="1.5" Margin="19,0,0,0"
+                    HorizontalAlignment="Left" VerticalAlignment="Top" Visibility="Hidden"
+                    Background="{DynamicResource AccentBrush}" IsHitTestVisible="False">
+                <Border.RenderTransform><TranslateTransform /></Border.RenderTransform>
+            </Border>
 
-                <Grid Grid.Column="1">
-                    <!-- ========== 主页 ========== -->
-                    <Grid x:Name="HomePage" Margin="22,18,22,16">
-                        <Grid.RowDefinitions>
-                            <RowDefinition Height="Auto" />
-                            <RowDefinition Height="14" />
-                            <RowDefinition Height="*" />
-                            <RowDefinition Height="16" />
-                            <RowDefinition Height="Auto" />
-                        </Grid.RowDefinitions>
+            <Grid Grid.Column="1">
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="82" />
+                    <RowDefinition Height="*" />
+                    <RowDefinition Height="44" />
+                </Grid.RowDefinitions>
+                <DockPanel Background="Transparent" MouseLeftButtonDown="TitleBar_MouseDown" Margin="0,0,0,8">
+                    <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center" Margin="14,0,17,0">
+                        <Button x:Name="ThemeButton" Style="{StaticResource QuietButton}" Click="ThemeButton_Click"
+                                AutomationProperties.Name="切换主题" Padding="11,7" Background="{DynamicResource ControlBrush}">
+                            <StackPanel Orientation="Horizontal">
+                                <Path x:Name="ThemeIcon" Style="{StaticResource Glyph}" Stroke="{DynamicResource AccentBrush}" Data="{StaticResource MoonIcon}" />
+                            </StackPanel>
+                        </Button>
+                        <Border Background="{DynamicResource LineBrush}" Width="1" Height="18" Margin="12,0" />
+                        <Button Style="{StaticResource WinButton}" Click="Min_Click" ToolTip="最小化">
+                            <Path Style="{StaticResource Glyph}" Width="12" Height="2" StrokeThickness="1.3" Data="M0 1 H12" />
+                        </Button>
+                        <Button x:Name="MaxButton" Style="{StaticResource WinButton}" Click="Max_Click" ToolTip="最大化">
+                            <Path x:Name="MaxIcon" Style="{StaticResource Glyph}" Width="12" Height="12" StrokeThickness="1.3" Data="M1 1 H11 V11 H1 Z" />
+                        </Button>
+                        <Button Style="{StaticResource CloseButton}" Click="Close_Click" ToolTip="关闭">
+                            <Path Style="{StaticResource Glyph}" Width="12" Height="12" StrokeThickness="1.4" Data="{StaticResource CloseIcon}" />
+                        </Button>
+                    </StackPanel>
+                    <Border x:Name="Notification" DockPanel.Dock="Right" Visibility="Collapsed" MaxWidth="340"
+                            Background="{DynamicResource CardHoverBrush}" CornerRadius="8" Padding="10,5" Margin="12,0,8,0" VerticalAlignment="Center">
+                        <TextBlock x:Name="HintText" Style="{StaticResource Caption}" TextTrimming="CharacterEllipsis"
+                                   ToolTip="{Binding Text, RelativeSource={RelativeSource Self}}" />
+                    </Border>
+                    <TextBlock x:Name="PageTitle" FontSize="24" FontWeight="SemiBold" VerticalAlignment="Center" Margin="28,0,0,0"
+                               TextTrimming="CharacterEllipsis" Text="游戏主页" />
+                </DockPanel>
 
-                        <StackPanel Grid.Row="0">
-                            <TextBlock x:Name="VersionTitle" Text="未选择版本" FontSize="27" FontWeight="Bold"
-                                       TextTrimming="CharacterEllipsis" />
-                            <TextBlock x:Name="VersionSub" Text="在下面挑一个版本开始" FontSize="12"
-                                       Foreground="{StaticResource SubBrush}" Margin="0,5,0,0" />
-                        </StackPanel>
+                <Border Height="1" Margin="28,0,28,8" VerticalAlignment="Bottom" Background="{DynamicResource LineBrush}" />
+                <Grid Grid.Row="1" Margin="28,8,28,0" ClipToBounds="True">
+                    <Grid x:Name="HomePage">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="59*" MinWidth="302" />
+                            <ColumnDefinition Width="16" />
+                            <ColumnDefinition Width="41*" />
+                        </Grid.ColumnDefinitions>
+                        <Border x:Name="HomeDetails" Style="{StaticResource Card}" Padding="14,13,14,12">
+                                <DockPanel>
+                                    <DockPanel DockPanel.Dock="Top" Margin="6,0,0,9">
+                                        <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
+                                            <Button x:Name="RefreshButton" Style="{StaticResource IconButton}" ToolTip="刷新版本列表"
+                                                    Click="RefreshButton_Click">
+                                                <Path Style="{StaticResource Glyph}" Data="{StaticResource RefreshIcon}" />
+                                            </Button>
+                                            <Button Style="{StaticResource QuietButton}" Margin="4,0,0,0" Click="DownloadGame_Click"
+                                                    Foreground="{DynamicResource AccentBrush}" AutomationProperties.Name="安装版本">
+                                                <StackPanel Orientation="Horizontal">
+                                                    <Path Style="{StaticResource Glyph}" Width="13" Height="13" Data="{StaticResource PlusIcon}" />
+                                                    <TextBlock Text="安装" Margin="5,0,0,0" />
+                                                </StackPanel>
+                                            </Button>
+                                        </StackPanel>
+                                        <StackPanel Orientation="Horizontal">
+                                            <Path Style="{StaticResource SectionIcon}" Data="{StaticResource StackIcon}" />
+                                            <TextBlock Text="游戏目录" Style="{StaticResource SectionTitle}" />
+                                            <Border Style="{StaticResource Pill}" Margin="9,0,0,0" Background="{DynamicResource ControlBrush}"
+                                                    TextElement.Foreground="{DynamicResource SubBrush}">
+                                                <TextBlock Text="{Binding Items.Count, ElementName=VersionList}" FontWeight="SemiBold" />
+                                            </Border>
+                                        </StackPanel>
+                                    </DockPanel>
+                                    <Button DockPanel.Dock="Bottom" Content="＋  添加游戏目录" Click="AddGameDir_Click"
+                                            Margin="0,10,0,0" HorizontalContentAlignment="Center" />
+                                    <Grid>
+                                        <ListBox x:Name="VersionList" ItemTemplate="{StaticResource InstalledVersionRow}" AutomationProperties.Name="游戏版本"
+                                                 SelectionChanged="VersionList_SelectionChanged">
+                                            <ListBox.GroupStyle>
+                                                <GroupStyle>
+                                                    <GroupStyle.ContainerStyle>
+                                                        <Style TargetType="GroupItem">
+                                                            <Setter Property="Template">
+                                                                <Setter.Value>
+                                                                    <ControlTemplate TargetType="GroupItem">
+                                                                        <Expander Margin="0,3,0,6" Header="{Binding Name}"
+                                                                                  IsExpanded="{Binding Name.IsExpanded, Mode=TwoWay}">
+                                                                            <Expander.Template>
+                                                                                <ControlTemplate TargetType="Expander">
+                                                                                    <StackPanel>
+                                                                                        <Border CornerRadius="8" Background="{DynamicResource ControlBrush}" Tag="{Binding Name}">
+                                                                                            <Border.ContextMenu>
+                                                                                                <ContextMenu Style="{StaticResource GameDirectoryMenu}"
+                                                                                                             DataContext="{Binding PlacementTarget.Tag, RelativeSource={RelativeSource Self}}">
+                                                                                                    <MenuItem Header="打开文件夹" Style="{StaticResource GameDirectoryMenuItem}" Click="OpenRoot_Click" Tag="{Binding}">
+                                                                                                        <MenuItem.Icon><Path Style="{StaticResource Glyph}" Data="{StaticResource FolderIcon}" Width="14" Height="14" /></MenuItem.Icon>
+                                                                                                    </MenuItem>
+                                                                                                    <MenuItem Header="更改名称…" Style="{StaticResource GameDirectoryMenuItem}" Click="RenameRoot_Click" Tag="{Binding}">
+                                                                                                        <MenuItem.Icon>
+                                                                                                            <Path Style="{StaticResource Glyph}" Data="M4 16 L3 21 L8 20 L20 8 L16 4 Z M14 6 L18 10"
+                                                                                                                  Width="14" Height="14" />
+                                                                                                        </MenuItem.Icon>
+                                                                                                    </MenuItem>
+                                                                                                    <Separator Margin="6,4" Background="{DynamicResource LineBrush}" />
+                                                                                                    <MenuItem Header="从列表移除" Style="{StaticResource GameDirectoryMenuItem}" Foreground="{DynamicResource DangerBrush}"
+                                                                                                              ToolTip="只移除目录入口" Click="RemoveRoot_Click" Tag="{Binding}">
+                                                                                                        <MenuItem.Icon><Path Style="{StaticResource Glyph}" Data="{StaticResource TrashIcon}" Width="14" Height="14" /></MenuItem.Icon>
+                                                                                                    </MenuItem>
+                                                                                                </ContextMenu>
+                                                                                            </Border.ContextMenu>
+                                                                                            <DockPanel>
+                                                                                                <ToggleButton IsChecked="{Binding IsExpanded, RelativeSource={RelativeSource TemplatedParent}, Mode=TwoWay}"
+                                                                                                              Foreground="{DynamicResource TextBrush}"
+                                                                                                              ToolTip="{Binding Name.Path}" AutomationProperties.Name="{Binding Name.Name}">
+                                                                                                    <ToggleButton.Template>
+                                                                                                        <ControlTemplate TargetType="ToggleButton">
+                                                                                                            <Border x:Name="GroupHeading" Background="Transparent" CornerRadius="8" Padding="9,5">
+                                                                                                                <DockPanel>
+                                                                                                                    <Path x:Name="Chevron" DockPanel.Dock="Left" Width="9" Height="10" Margin="0,0,8,0"
+                                                                                                                          Style="{StaticResource Glyph}" Stroke="{DynamicResource SubBrush}" Data="M2 1 L6 5 L2 9" />
+                                                                                                                    <Border DockPanel.Dock="Right" Style="{StaticResource Pill}" Margin="6,0,0,0">
+                                                                                                                        <TextBlock Text="{Binding ItemCount}" />
+                                                                                                                    </Border>
+                                                                                                                    <TextBlock Text="{Binding Name.Name}" Foreground="{DynamicResource TextBrush}" FontWeight="SemiBold" VerticalAlignment="Center"
+                                                                                                                               TextTrimming="CharacterEllipsis" />
+                                                                                                                </DockPanel>
+                                                                                                            </Border>
+                                                                                                            <ControlTemplate.Triggers>
+                                                                                                                <Trigger Property="IsChecked" Value="True">
+                                                                                                                    <Setter TargetName="Chevron" Property="Data" Value="M1 3 L5 7 L9 3" />
+                                                                                                                </Trigger>
+                                                                                                                <Trigger Property="IsMouseOver" Value="True">
+                                                                                                                    <Setter TargetName="GroupHeading" Property="Background" Value="{DynamicResource CardHoverBrush}" />
+                                                                                                                </Trigger>
+                                                                                                            </ControlTemplate.Triggers>
+                                                                                                        </ControlTemplate>
+                                                                                                    </ToggleButton.Template>
+                                                                                                </ToggleButton>
+                                                                                            </DockPanel>
+                                                                                        </Border>
+                                                                                        <ContentPresenter x:Name="GroupItems" Margin="0,4,0,0" />
+                                                                                        <TextBlock x:Name="NoInstances" Text="此目录尚无实例" Style="{StaticResource Caption}"
+                                                                                                   Margin="20,8,0,8" Visibility="Collapsed" />
+                                                                                    </StackPanel>
+                                                                                    <ControlTemplate.Triggers>
+                                                                                        <DataTrigger Binding="{Binding ItemCount}" Value="0">
+                                                                                            <Setter TargetName="NoInstances" Property="Visibility" Value="Visible" />
+                                                                                        </DataTrigger>
+                                                                                        <Trigger Property="IsExpanded" Value="False">
+                                                                                            <Setter TargetName="GroupItems" Property="Visibility" Value="Collapsed" />
+                                                                                            <Setter TargetName="NoInstances" Property="Visibility" Value="Collapsed" />
+                                                                                        </Trigger>
+                                                                                    </ControlTemplate.Triggers>
+                                                                                </ControlTemplate>
+                                                                            </Expander.Template>
+                                                                            <ItemsPresenter />
+                                                                        </Expander>
+                                                                    </ControlTemplate>
+                                                                </Setter.Value>
+                                                            </Setter>
+                                                        </Style>
+                                                    </GroupStyle.ContainerStyle>
+                                                </GroupStyle>
+                                            </ListBox.GroupStyle>
+                                            <ListBox.ItemContainerStyle>
+                                                <Style TargetType="ListBoxItem" BasedOn="{StaticResource ListRow}">
+                                                    <Setter Property="Padding" Value="15,8,9,8" />
+                                                    <Setter Property="ContextMenu" Value="{StaticResource GameInstanceMenu}" />
+                                                </Style>
+                                            </ListBox.ItemContainerStyle>
+                                        </ListBox>
+                                        <StackPanel x:Name="EmptyVersions" HorizontalAlignment="Center" VerticalAlignment="Bottom" Margin="0,0,15,14" IsHitTestVisible="False">
+                                            <Image Width="44" Height="44" Source="/Assets/Instances/vanilla.png" />
+                                            <TextBlock x:Name="EmptyVersionText" Text="正在查找版本…" FontSize="14" FontWeight="SemiBold"
+                                                       Margin="0,10,0,4" HorizontalAlignment="Center" />
 
-                        <Grid Grid.Row="2">
-                            <Grid.ColumnDefinitions>
-                                <ColumnDefinition Width="*" />
-                                <ColumnDefinition Width="12" />
-                                <ColumnDefinition Width="320" />
-                            </Grid.ColumnDefinitions>
-
-                            <Border Grid.Column="0" Style="{StaticResource Card}">
-                                <Grid>
-                                    <Grid.RowDefinitions>
-                                        <RowDefinition Height="Auto" />
-                                        <RowDefinition Height="*" />
-                                    </Grid.RowDefinitions>
-                                    <Grid Grid.Row="0" Margin="0,0,0,8">
-                                        <TextBlock Text="游戏版本" FontSize="13" FontWeight="SemiBold"
-                                                   VerticalAlignment="Center" Foreground="{StaticResource SubBrush}" />
-                                        <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
-                                            <Button x:Name="CheckButton" Content="检查完整性"
-                                                    Style="{StaticResource FlatButton}" Padding="10,3" FontSize="11"
-                                                    Click="CheckIntegrity_Click" />
-                                            <Button x:Name="RefreshButton" Content="刷新" Margin="6,0,0,0"
-                                                    Style="{StaticResource FlatButton}" Padding="10,3" FontSize="11"
-                                                    Click="RefreshButton_Click" />
                                         </StackPanel>
                                     </Grid>
-                                    <ListBox x:Name="VersionList" Grid.Row="1" Background="Transparent" BorderThickness="0"
-                                             SelectionChanged="VersionList_SelectionChanged"
-                                             ScrollViewer.HorizontalScrollBarVisibility="Disabled">
-                                        <ListBox.ItemContainerStyle>
-                                            <Style TargetType="ListBoxItem">
-                                                <Setter Property="Padding" Value="10,7" />
-                                                <Setter Property="Margin" Value="0,1" />
-                                                <Setter Property="HorizontalContentAlignment" Value="Stretch" />
-                                                <Setter Property="Template">
-                                                    <Setter.Value>
-                                                        <ControlTemplate TargetType="ListBoxItem">
-                                                            <Border x:Name="bd" CornerRadius="9" Background="Transparent"
-                                                                    Padding="{TemplateBinding Padding}">
-                                                                <ContentPresenter />
-                                                            </Border>
-                                                            <ControlTemplate.Triggers>
-                                                                <Trigger Property="IsMouseOver" Value="True">
-                                                                    <Setter TargetName="bd" Property="Background" Value="{StaticResource CardHoverBrush}" />
-                                                                </Trigger>
-                                                                <Trigger Property="IsSelected" Value="True">
-                                                                    <Setter TargetName="bd" Property="Background" Value="#392C63" />
-                                                                </Trigger>
-                                                            </ControlTemplate.Triggers>
-                                                        </ControlTemplate>
-                                                    </Setter.Value>
-                                                </Setter>
-                                            </Style>
-                                        </ListBox.ItemContainerStyle>
-                                        <ListBox.ItemTemplate>
-                                            <DataTemplate>
-                                                <StackPanel>
-                                                    <TextBlock Text="{Binding Id}" FontSize="13.5" FontWeight="SemiBold"
-                                                               TextTrimming="CharacterEllipsis" />
-                                                    <TextBlock Text="{Binding SubText}" FontSize="11"
-                                                               Foreground="{StaticResource SubBrush}" Margin="0,2,0,0"
-                                                               TextTrimming="CharacterEllipsis" />
-                                                </StackPanel>
-                                            </DataTemplate>
-                                        </ListBox.ItemTemplate>
-                                    </ListBox>
-                                </Grid>
+                                </DockPanel>
                             </Border>
 
-                            <!-- 账户（玩家设置） -->
-                            <StackPanel Grid.Column="2">
-                                <Border Style="{StaticResource Card}">
-                                    <StackPanel>
-                                        <TextBlock Text="账户" FontSize="13" FontWeight="SemiBold" Margin="0,0,0,10" />
-                                        <Grid>
-                                            <Grid.ColumnDefinitions>
-                                                <ColumnDefinition Width="Auto" />
-                                                <ColumnDefinition Width="*" />
-                                            </Grid.ColumnDefinitions>
-                                            <Border Width="42" Height="42" CornerRadius="12">
-                                                <Border.Background>
-                                                    <LinearGradientBrush StartPoint="0,0" EndPoint="1,1">
-                                                        <GradientStop Color="#A78BFA" Offset="0" />
-                                                        <GradientStop Color="#6D4BF6" Offset="1" />
-                                                    </LinearGradientBrush>
-                                                </Border.Background>
-                                                <TextBlock x:Name="AccountInitial" Text="S" FontSize="19" FontWeight="Bold"
-                                                           Foreground="#141418" HorizontalAlignment="Center"
-                                                           VerticalAlignment="Center" />
-                                            </Border>
-                                            <StackPanel Grid.Column="1" Margin="12,0,0,0" VerticalAlignment="Center">
-                                                <TextBlock x:Name="AccountName" Text="Steve" FontSize="14.5"
-                                                           FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
-                                                <TextBlock x:Name="AccountTypeText" Text="离线" FontSize="11.5"
-                                                           Foreground="{StaticResource SubBrush}" Margin="0,3,0,0" />
+                        <ScrollViewer x:Name="HomeLaunchPane" Grid.Column="2" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" SizeChanged="HomeLaunchPane_SizeChanged">
+                            <StackPanel Margin="0,0,4,0">
+                                <Grid x:Name="HomeBanner" MinHeight="205">
+                                    <Border Background="{DynamicResource CardBrush}" CornerRadius="19" />
+                                    <Border x:Name="BannerImage" Background="{StaticResource LaunchBackdrop}" CornerRadius="19" />
+                                    <Border x:Name="PreviousBanner" Opacity="0" IsHitTestVisible="False" CornerRadius="19" />
+                                    <Border Background="{DynamicResource HeroShade}" BorderThickness="1" BorderBrush="#21FFFFFF" CornerRadius="19" />
+                                    <Border IsHitTestVisible="False" Background="{StaticResource LaunchBottomShade}" CornerRadius="19" />
+                                    <Grid Margin="22,16,22,19">
+                                        <StackPanel x:Name="HomeLaunchContent" VerticalAlignment="Bottom" TextElement.Foreground="#FFFFFF">
+                                            <DockPanel Margin="0,0,0,4">
+                                                <Image DockPanel.Dock="Left" Width="32" Height="32" Margin="0,0,9,0"
+                                                       Source="{Binding Source, ElementName=AccountAvatar}" RenderOptions.BitmapScalingMode="NearestNeighbor" />
+                                                <StackPanel VerticalAlignment="Center">
+                                                    <TextBlock Text="{Binding Text, ElementName=AccountName}" TextTrimming="CharacterEllipsis" FontWeight="SemiBold" />
+                                                    <TextBlock Text="{Binding Text, ElementName=AccountTypeText}" Foreground="#E5E2FC" FontSize="11" />
+                                                </StackPanel>
+                                            </DockPanel>
+                                            <TextBlock x:Name="VersionTitle" FontSize="29" FontWeight="Bold" TextTrimming="CharacterEllipsis"
+                                                       Margin="0,11,0,4" ToolTip="{Binding Text, RelativeSource={RelativeSource Self}}" Text="Minecraft" />
+                                            <TextBlock x:Name="VersionSub" FontSize="14" Foreground="#EBEAFB" TextTrimming="CharacterEllipsis" />
+                                            <StackPanel Orientation="Horizontal" Margin="0,17,0,0">
+                                                <Button x:Name="StartButton" Style="{StaticResource AccentButton}" Width="164" Height="50"
+                                                        AutomationProperties.Name="{Binding Text, ElementName=StartText}" Click="StartButton_Click">
+                                                    <StackPanel Orientation="Horizontal">
+                                                        <Path x:Name="StartIcon" Data="{StaticResource PlayIcon}" Stretch="Uniform" Fill="White"
+                                                              Width="16" Height="17" VerticalAlignment="Center" />
+                                                        <TextBlock x:Name="StartText" Text="启动游戏" FontSize="16" FontWeight="Bold"
+                                                                   Margin="12,0,0,0" VerticalAlignment="Center" />
+                                                    </StackPanel>
+                                                </Button>
+                                                <Button Style="{StaticResource IconButton}" Margin="10,0,0,0" Width="44" Height="50"
+                                                        Background="#34FFFFFF" BorderThickness="1" BorderBrush="#50FFFFFF" ToolTip="打开当前实例目录"
+                                                        Click="OpenGameDir_Click">
+                                                    <Path Style="{StaticResource Glyph}" Data="{StaticResource FolderIcon}"
+                                                          Width="20" Height="20" Stroke="White" StrokeThickness="1.8" />
+                                                </Button>
                                             </StackPanel>
+                                        </StackPanel>
+                                    </Grid>
+                                </Grid>
+
+                                <UniformGrid x:Name="HomeInstanceActions" Rows="1" Margin="0,12,0,0">
+                                    <Button Content="管理实例" Click="ManageSelected_Click" Margin="0,0,5,0" />
+                                    <Button x:Name="CheckButton" Content="检查文件" Click="CheckIntegrity_Click" Margin="5,0" />
+                                    <Button Content="导入文件…" Click="ImportLocalFiles_Click" Margin="5,0,0,0" />
+                                </UniformGrid>
+
+                                <Border x:Name="HomeRuntimeCard" Style="{StaticResource Card}" Padding="17,13" Margin="0,12,0,0">
+                                    <Grid>
+                                        <Grid.RowDefinitions>
+                                            <RowDefinition Height="Auto" />
+                                            <RowDefinition Height="26" />
+                                            <RowDefinition Height="Auto" />
+                                            <RowDefinition Height="26" />
+                                            <RowDefinition Height="Auto" />
+                                            <RowDefinition Height="Auto" />
+                                        </Grid.RowDefinitions>
+                                        <DockPanel Margin="0,0,0,4">
+                                            <Button DockPanel.Dock="Right" Style="{StaticResource IconButton}" ToolTip="启动设置"
+                                                    Click="OpenSettings_Click">
+                                                <Path Style="{StaticResource Glyph}" Data="{StaticResource SlidersIcon}" />
+                                            </Button>
+                                            <Path Style="{StaticResource SectionIcon}" Data="{StaticResource CpuIcon}" />
+                                            <TextBlock Text="运行环境" Style="{StaticResource SectionTitle}" />
+                                        </DockPanel>
+                                        <DockPanel Grid.Row="1" VerticalAlignment="Center">
+                                            <Path Style="{StaticResource Glyph}" Data="{StaticResource JavaIcon}" Stroke="{DynamicResource SubBrush}" />
+                                            <TextBlock Text="Java" Style="{StaticResource Caption}" Margin="10,0,8,0" FontSize="13.5" />
+                                            <TextBlock x:Name="JavaInfo" TextAlignment="Right" VerticalAlignment="Center" Margin="0,0,6,0"
+                                                       FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
+                                        </DockPanel>
+                                        <Border Grid.Row="2" Height="1" Background="{DynamicResource LineBrush}" />
+                                        <DockPanel Grid.Row="3" VerticalAlignment="Center">
+                                            <Path Style="{StaticResource Glyph}" Data="{StaticResource MemoryIcon}" Stroke="{DynamicResource SubBrush}" />
+                                            <TextBlock Text="分配内存" Style="{StaticResource Caption}" Margin="10,0,8,0" FontSize="13" />
+                                            <TextBlock x:Name="MemoryInfo" TextAlignment="Right" VerticalAlignment="Center" Margin="0,0,6,0"
+                                                       FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
+                                        </DockPanel>
+                                        <StackPanel Grid.Row="4" VerticalAlignment="Center" Margin="0,0,6,5">
+                                            <ProgressBar x:Name="MemoryBar" Minimum="0" Maximum="100" />
+                                            <TextBlock x:Name="MemoryNote" Style="{StaticResource Caption}" Margin="0,6,0,0" FontSize="11.5" />
+                                        </StackPanel>
+                                        <Grid Grid.Row="5" Margin="0,6,0,0">
+                                            <Grid.RowDefinitions><RowDefinition Height="26" /><RowDefinition Height="26" /></Grid.RowDefinitions>
+                                            <DockPanel VerticalAlignment="Center">
+                                                <Path Style="{StaticResource Glyph}" Data="{StaticResource ShieldIcon}" Stroke="{DynamicResource SubBrush}" />
+                                                <TextBlock Text="版本隔离" Style="{StaticResource Caption}" Margin="10,0,8,0" FontSize="13" />
+                                                <TextBlock x:Name="IsolationInfo" TextAlignment="Right" VerticalAlignment="Center" Margin="0,0,6,0" />
+                                            </DockPanel>
+                                            <DockPanel Grid.Row="1" VerticalAlignment="Center">
+                                                <Path Style="{StaticResource Glyph}" Data="{StaticResource FolderIcon}" Stroke="{DynamicResource SubBrush}" />
+                                                <TextBlock Text="游戏目录" Style="{StaticResource Caption}" Margin="10,0,10,0" FontSize="13" />
+                                                <TextBlock x:Name="GameDirInfo" VerticalAlignment="Center" TextAlignment="Right"
+                                                           Margin="0,0,6,0" TextTrimming="CharacterEllipsis" />
+                                            </DockPanel>
                                         </Grid>
-                                        <ComboBox x:Name="AccountBox" Margin="0,12,0,0"
-                                                  SelectionChanged="AccountBox_SelectionChanged">
-                                            <ComboBox.ItemContainerStyle>
-                                                <Style TargetType="ComboBoxItem">
-                                                    <Setter Property="HorizontalContentAlignment" Value="Stretch" />
-                                                    <Setter Property="Template">
-                                                        <Setter.Value>
-                                                            <ControlTemplate TargetType="ComboBoxItem">
-                                                                <Border x:Name="bd" Background="Transparent" Padding="9,6">
-                                                                    <ContentPresenter HorizontalAlignment="Stretch" />
-                                                                </Border>
-                                                                <ControlTemplate.Triggers>
-                                                                    <Trigger Property="IsHighlighted" Value="True">
-                                                                        <Setter TargetName="bd" Property="Background" Value="#392C63" />
-                                                                    </Trigger>
-                                                                </ControlTemplate.Triggers>
-                                                            </ControlTemplate>
-                                                        </Setter.Value>
-                                                    </Setter>
-                                                </Style>
-                                            </ComboBox.ItemContainerStyle>
-                                            <ComboBox.ItemTemplate>
-                                                <DataTemplate>
-                                                    <Grid>
-                                                        <Grid.ColumnDefinitions>
-                                                            <ColumnDefinition Width="*" />
-                                                            <ColumnDefinition Width="Auto" />
-                                                        </Grid.ColumnDefinitions>
-                                                        <TextBlock Text="{Binding Display}" VerticalAlignment="Center"
-                                                                   TextTrimming="CharacterEllipsis" />
-                                                        <Button Grid.Column="1" Style="{StaticResource ChipDanger}"
-                                                                ToolTip="删除这个账户" Click="RemoveAccount_Click"
-                                                                VerticalAlignment="Center" />
-                                                    </Grid>
-                                                </DataTemplate>
-                                            </ComboBox.ItemTemplate>
-                                        </ComboBox>
-                                        <Grid Margin="0,8,0,0">
-                                            <Grid.ColumnDefinitions>
-                                                <ColumnDefinition Width="*" />
-                                                <ColumnDefinition Width="Auto" />
-                                            </Grid.ColumnDefinitions>
-                                            <Button Content="添加账户" Style="{StaticResource FlatButton}"
-                                                    Click="AddAccount_Click" />
-                                            <TextBlock Grid.Column="1" Text="右侧 ✕ 删除" FontSize="10.5"
-                                                       VerticalAlignment="Center" Margin="8,0,0,0"
-                                                       Foreground="{StaticResource SubBrush}" />
-                                        </Grid>
-                                        <TextBlock Text="支持离线 / 微软正版 / 皮肤站（authlib-injector），可添加多个账户" FontSize="11"
-                                                   Foreground="{StaticResource SubBrush}" TextWrapping="Wrap"
-                                                   Margin="0,8,0,0" />
+                                    </Grid>
+                                </Border>
+                            </StackPanel>
+                        </ScrollViewer>
+                    </Grid>
+
+                    <ContentControl x:Name="DownloadHost" Visibility="Collapsed" Focusable="False" />
+                    <ContentControl x:Name="InstanceHost" Visibility="Collapsed" Focusable="False" />
+                    <ContentControl x:Name="AccountHost" Visibility="Collapsed" Focusable="False" />
+
+                    <DockPanel x:Name="OnlinePage" Visibility="Collapsed">
+                        <DockPanel DockPanel.Dock="Top" Margin="0,0,0,8">
+                            <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" Margin="10,0,0,0">
+                                <Button x:Name="ReloadTerracottaButton" Content="重新加载" Click="ReloadTerracotta_Click" />
+                                <Button x:Name="OpenTerracottaBrowserButton" Content="在浏览器打开" Margin="8,0,0,0"
+                                        IsEnabled="False" Click="OpenTerracottaBrowser_Click" />
+                            </StackPanel>
+                            <TextBlock Text="陶瓦联机 · Terracotta v0.4.2 · burningtnt / 陶瓦团队"
+                                       Style="{StaticResource Caption}" VerticalAlignment="Center" TextWrapping="Wrap" />
+                        </DockPanel>
+                        <Grid>
+                            <ContentControl x:Name="TerracottaWebHost" HorizontalContentAlignment="Stretch"
+                                            VerticalContentAlignment="Stretch" />
+                            <Border x:Name="TerracottaStatusPanel" Style="{StaticResource Card}">
+                                <TextBlock x:Name="TerracottaStatus" Text="正在启动陶瓦联机…" Style="{StaticResource Label}"
+                                           HorizontalAlignment="Center" VerticalAlignment="Center" TextAlignment="Center"
+                                           TextWrapping="Wrap" />
+                            </Border>
+                        </Grid>
+                    </DockPanel>
+
+                    <DockPanel x:Name="SettingsHost" Visibility="Collapsed">
+                        <Border DockPanel.Dock="Top" Style="{StaticResource SegmentBar}" Margin="0,0,0,13">
+                            <UniformGrid Rows="1">
+                                <UniformGrid.Resources>
+                                    <Style TargetType="RadioButton" BasedOn="{StaticResource Segment}">
+                                        <Setter Property="Margin" Value="2" />
+                                        <Setter Property="Padding" Value="10,9" />
+                                    </Style>
+                                </UniformGrid.Resources>
+                                <RadioButton x:Name="GameSection" IsChecked="True" Checked="SettingsSection_Checked" Content="启动设置" />
+                                <RadioButton x:Name="SourceSection" Checked="SettingsSection_Checked" Content="下载与资源" />
+                                <RadioButton x:Name="ThemeSection" Checked="SettingsSection_Checked" Content="外观" />
+                            </UniformGrid>
+                        </Border>
+                        <ScrollViewer x:Name="SettingsPage" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                            <StackPanel Margin="0,0,4,0">
+                                <StackPanel Visibility="{Binding IsChecked, ElementName=GameSection, Converter={StaticResource BoolToVis}}">
+                                    <Border Style="{StaticResource Card}" Margin="0,0,0,14">
+                                        <StackPanel>
+                                            <TextBlock Text="版本管理" Style="{StaticResource SectionTitle}" Margin="0,0,0,12" />
+                                            <DockPanel>
+                                                <TextBlock DockPanel.Dock="Left" Width="115" VerticalAlignment="Center" Text="默认版本隔离" Style="{StaticResource Label}" />
+                                                <ComboBox x:Name="DefaultIsolationBox" AutomationProperties.Name="默认版本隔离">
+                                                    <ComboBoxItem Content="关闭隔离" />
+                                                    <ComboBoxItem Content="仅隔离可安装模组的版本" />
+                                                    <ComboBoxItem Content="仅隔离非正式版" />
+                                                    <ComboBoxItem Content="隔离可安装模组及非正式版" />
+                                                    <ComboBoxItem Content="隔离所有版本" />
+                                                </ComboBox>
+                                            </DockPanel>
+                                            <TextBlock Style="{StaticResource Caption}" Text="此默认值用于新安装的版本。已有版本可在实例设置里单独调整。"
+                                                       Margin="0,8,0,0" TextWrapping="Wrap" />
+                                            <CheckBox x:Name="CreateLauncherGameDirBox" Content="启动时创建 EXE 同目录的 .minecraft" Margin="0,14,0,0"
+                                                      Checked="CreateLauncherGameDir_Changed" Unchecked="CreateLauncherGameDir_Changed" />
+                                            <TextBlock Style="{StaticResource Caption}" Text="关闭后，首次安装到主目录时才会创建此文件夹。"
+                                                       Margin="22,4,0,0" TextWrapping="Wrap" />
+                                        </StackPanel>
+                                    </Border>
+                                    <Border Style="{StaticResource Card}" Margin="0,0,0,14">
+                                        <StackPanel>
+                                            <DockPanel>
+                                                <Button DockPanel.Dock="Right" Click="InstallJava_Click" Style="{StaticResource QuietButton}"
+                                                        Content="下载 Java" Foreground="{DynamicResource AccentBrush}" />
+                                                <Path Style="{StaticResource SectionIcon}" Data="{StaticResource JavaIcon}" />
+                                                <TextBlock Text="Java 运行环境" Style="{StaticResource SectionTitle}" />
+                                            </DockPanel>
+                                            <CheckBox x:Name="AutoJavaBox" Content="自动选择适配游戏版本的 Java" Margin="0,12,0,0"
+                                                      Checked="AutoJava_Changed" Unchecked="AutoJava_Changed" />
+                                            <DockPanel Margin="0,12,0,0">
+                                                <Button DockPanel.Dock="Right" Content="手动指定" Margin="8,0,0,0" Click="BrowseJava_Click" />
+                                                <Button x:Name="DetectButton" DockPanel.Dock="Right" Content="重新检测" Margin="8,0,0,0" Click="DetectJava_Click" />
+                                                <ComboBox x:Name="JavaCombo" SelectionChanged="Java_SelectionChanged" AutomationProperties.Name="Java 运行环境" />
+                                            </DockPanel>
+                                        </StackPanel>
+                                    </Border>
+                                    <Border Style="{StaticResource Card}" Margin="0,0,0,14">
+                                        <StackPanel>
+                                            <TextBlock Text="游戏窗口与进程" Style="{StaticResource SectionTitle}" Margin="0,0,0,12" />
+                                            <DockPanel Margin="0,0,0,8">
+                                                <TextBlock DockPanel.Dock="Left" Width="115" VerticalAlignment="Center" Text="窗口标题" Style="{StaticResource Label}" />
+                                                <TextBox x:Name="WindowTitleBox" MaxLength="100" AutomationProperties.Name="游戏窗口标题"
+                                                         ToolTip="留空时使用游戏默认标题" />
+                                            </DockPanel>
+                                            <DockPanel Margin="0,0,0,8">
+                                                <TextBlock DockPanel.Dock="Left" Width="115" VerticalAlignment="Center" Text="窗口大小" Style="{StaticResource Label}" />
+                                                <ComboBox x:Name="GameWindowMode" AutomationProperties.Name="游戏窗口大小">
+                                                    <ComboBoxItem Content="默认" />
+                                                    <ComboBoxItem Content="自定义尺寸" />
+                                                    <ComboBoxItem Content="全屏" />
+                                                    <ComboBoxItem Content="与启动器尺寸一致" />
+                                                    <ComboBoxItem Content="最大化" />
+                                                </ComboBox>
+                                            </DockPanel>
+                                            <StackPanel Orientation="Horizontal" Margin="115,0,0,8">
+                                                <StackPanel.Style>
+                                                    <Style TargetType="StackPanel">
+                                                        <Setter Property="Visibility" Value="Collapsed" />
+                                                        <Style.Triggers>
+                                                            <DataTrigger Binding="{Binding SelectedIndex, ElementName=GameWindowMode}" Value="1">
+                                                                <Setter Property="Visibility" Value="Visible" />
+                                                            </DataTrigger>
+                                                        </Style.Triggers>
+                                                    </Style>
+                                                </StackPanel.Style>
+                                                <TextBox x:Name="GameWidthBox" Width="80" AutomationProperties.Name="游戏窗口宽度" />
+                                                <TextBlock Text="×" Margin="10,0" VerticalAlignment="Center" />
+                                                <TextBox x:Name="GameHeightBox" Width="80" AutomationProperties.Name="游戏窗口高度" />
+                                            </StackPanel>
+                                            <DockPanel Margin="0,0,0,8">
+                                                <TextBlock DockPanel.Dock="Left" Width="115" VerticalAlignment="Center" Text="启动器可见性" Style="{StaticResource Label}" />
+                                                <ComboBox x:Name="LauncherVisibility" AutomationProperties.Name="启动器可见性">
+                                                    <ComboBoxItem Content="启动后保持打开" />
+                                                    <ComboBoxItem Content="启动后最小化" />
+                                                    <ComboBoxItem Content="启动后隐藏，游戏退出后重新显示" />
+                                                    <ComboBoxItem Content="启动后隐藏，游戏退出后关闭" />
+                                                    <ComboBoxItem Content="启动后关闭启动器" />
+                                                </ComboBox>
+                                            </DockPanel>
+                                            <DockPanel>
+                                                <TextBlock DockPanel.Dock="Left" Width="115" VerticalAlignment="Center" Text="进程优先级" Style="{StaticResource Label}" />
+                                                <ComboBox x:Name="GamePriority" AutomationProperties.Name="游戏进程优先级">
+                                                    <ComboBoxItem Content="低（优先其他程序）" />
+                                                    <ComboBoxItem Content="中（平衡）" />
+                                                    <ComboBoxItem Content="高（优先游戏）" />
+                                                </ComboBox>
+                                            </DockPanel>
+                                        </StackPanel>
+                                    </Border>
+                                    <Border Style="{StaticResource Card}" Margin="0,0,0,14">
+                                        <StackPanel>
+                                            <StackPanel Orientation="Horizontal" Margin="0,0,0,14">
+                                                <Path Style="{StaticResource SectionIcon}" Data="{StaticResource TerminalIcon}" />
+                                                <TextBlock Text="高级参数" Style="{StaticResource SectionTitle}" />
+                                            </StackPanel>
+                                            <CheckBox x:Name="GcTuningBox" Content="根据 Java 版本自动优化垃圾回收参数（G1）" Margin="0,0,0,14"
+                                                      Checked="GcTuning_Changed" Unchecked="GcTuning_Changed" />
+                                            <TextBlock Text="额外 JVM 参数" Style="{StaticResource Label}" Margin="0,0,0,6" />
+                                            <TextBox x:Name="JvmArgsBox" AutomationProperties.Name="额外 JVM 参数" />
+                                            <TextBlock Text="额外游戏参数" Style="{StaticResource Label}" Margin="0,12,0,6" />
+                                            <TextBox x:Name="GameArgsBox" AutomationProperties.Name="额外游戏参数" />
+                                        </StackPanel>
+                                    </Border>
+                                    <Border Style="{StaticResource Card}" Margin="0,0,0,14">
+                                        <StackPanel>
+                                            <StackPanel Orientation="Horizontal" Margin="0,0,0,18">
+                                                <Path Style="{StaticResource SectionIcon}" Data="{StaticResource MemoryIcon}" />
+                                                <TextBlock Text="内存分配" Style="{StaticResource SectionTitle}" />
+                                            </StackPanel>
+                                            <CheckBox x:Name="AutoMemoryBox" Content="自动分配内存"
+                                                      Checked="AutoMemory_Changed" Unchecked="AutoMemory_Changed" />
+                                            <Border Style="{StaticResource SegmentBar}" HorizontalAlignment="Left" Margin="0,14,0,10">
+                                                <UniformGrid Rows="1">
+                                                    <RadioButton x:Name="TierLowBox" GroupName="memtier" Content="低档  30%" Checked="MemoryTier_Changed" />
+                                                    <RadioButton x:Name="TierMediumBox" GroupName="memtier" Content="中档  50%" Checked="MemoryTier_Changed" />
+                                                    <RadioButton x:Name="TierHighBox" GroupName="memtier" Content="高档  80%" Checked="MemoryTier_Changed" />
+                                                </UniformGrid>
+                                            </Border>
+                                            <TextBlock Style="{StaticResource Label}" Text="自动模式按可用内存计算。关闭后可拖动滑块手动指定。" />
+                                            <DockPanel Margin="0,19,0,20">
+                                                <TextBlock DockPanel.Dock="Right" x:Name="MemoryText" MinWidth="96" FontWeight="SemiBold"
+                                                           TextAlignment="Right" VerticalAlignment="Center" />
+                                                <Slider x:Name="MemorySlider" Minimum="512" Maximum="16384" TickFrequency="256"
+                                                        IsSnapToTickEnabled="True" ValueChanged="MemorySlider_ValueChanged"
+                                                        AutomationProperties.Name="手动分配内存（MB）" />
+                                            </DockPanel>
+                                            <CheckBox x:Name="OptimizeMemoryBox" Content="启动游戏前进行内存优化" Margin="0,0,0,12" />
+                                            <Border Height="1" Background="{DynamicResource LineBrush}" />
+                                            <DockPanel Margin="0,16,0,0">
+                                                <Button x:Name="CleanMemoryButton" Content="立即清理内存" Click="CleanMemory_Click" />
+                                                <TextBlock x:Name="MemoryFreeText" Style="{StaticResource Caption}" Margin="14,0,0,0" />
+                                            </DockPanel>
+                                        </StackPanel>
+                                    </Border>
+                                    <Border Style="{StaticResource Card}">
+                                        <StackPanel>
+                                            <CheckBox x:Name="MultiWarnBox" Content="多开游戏前提醒我"
+                                                      Checked="MultiWarn_Changed" Unchecked="MultiWarn_Changed" />
+                                            <TextBlock Style="{StaticResource Label}" Margin="27,6,0,0" Text="关闭提醒后，启动器仍会按运行中的实例数分配内存。" />
+                                        </StackPanel>
+                                    </Border>
+                                </StackPanel>
+
+                                <StackPanel Visibility="{Binding IsChecked, ElementName=SourceSection, Converter={StaticResource BoolToVis}}">
+                                <Border Style="{StaticResource Card}" Margin="0,0,0,14">
+                                    <StackPanel>
+                                        <StackPanel Orientation="Horizontal">
+                                            <Path Style="{StaticResource SectionIcon}" Data="{StaticResource CloudIcon}" />
+                                            <TextBlock Text="游戏下载源" Style="{StaticResource SectionTitle}" />
+                                        </StackPanel>
+                                        <Border Style="{StaticResource SegmentBar}" Margin="0,18,0,18" HorizontalAlignment="Left">
+                                            <UniformGrid Rows="1">
+                                                <RadioButton x:Name="MirrorAutoBox" GroupName="mirror" Content="自动" Checked="MirrorKind_Changed" />
+                                                <RadioButton x:Name="MirrorOfficialBox" GroupName="mirror" Content="官方源" Checked="MirrorKind_Changed" />
+                                                <RadioButton x:Name="MirrorBmclBox" GroupName="mirror" Content="BMCLAPI" Checked="MirrorKind_Changed" />
+                                                <RadioButton x:Name="MirrorCustomBox" GroupName="mirror" Content="自定义镜像" Checked="MirrorKind_Changed" />
+                                            </UniformGrid>
+                                        </Border>
+                                        <TextBlock Text="自定义镜像地址" Style="{StaticResource Label}" Margin="0,0,0,6" />
+                                        <TextBox x:Name="CustomMirrorBox" ToolTip="例如 https://bmclapi2.bangbang93.com" AutomationProperties.Name="自定义镜像地址"
+                                                 LostFocus="CustomMirror_LostFocus" KeyDown="CustomMirror_KeyDown" />
+                                        <DockPanel Margin="0,18,0,0">
+                                            <Button x:Name="BenchButton" Content="开始测速" Click="Bench_Click" VerticalAlignment="Top" />
+                                            <TextBlock x:Name="BenchText" Style="{StaticResource Label}" Margin="14,0,0,0" VerticalAlignment="Center" />
+                                        </DockPanel>
                                     </StackPanel>
                                 </Border>
-
-                                <Border Style="{StaticResource Card}" Margin="0,12,0,0">
+                                <Border Style="{StaticResource Card}" Margin="0,0,0,14">
                                     <StackPanel>
-                                        <TextBlock Text="运行环境" FontSize="13" FontWeight="SemiBold" Margin="0,0,0,10" />
-                                        <TextBlock x:Name="JavaInfo" Text="Java：未检测" FontSize="12"
-                                                   Foreground="{StaticResource SubBrush}" TextWrapping="Wrap" />
-                                        <TextBlock x:Name="MemoryInfo" Text="内存：4096 MB" FontSize="12"
-                                                   Foreground="{StaticResource SubBrush}" TextWrapping="Wrap"
-                                                   Margin="0,6,0,0" />
-                                        <TextBlock x:Name="GameDirInfo" Text="目录：-" FontSize="11.5"
-                                                   Foreground="{StaticResource SubBrush}" TextWrapping="Wrap"
-                                                   Margin="0,6,0,0" />
-                                        <TextBlock x:Name="IsolationInfo" Text="版本隔离：开" FontSize="11.5"
-                                                   Foreground="{StaticResource SubBrush}" Margin="0,6,0,0" />
-                                        <TextBlock x:Name="RunningInfo" FontSize="11.5"
-                                                   Foreground="{StaticResource SubBrush}" TextWrapping="Wrap"
-                                                   Margin="0,6,0,0" Visibility="Collapsed" Text="多开：-" />
+                                        <TextBlock Text="崩溃分析 AI" Style="{StaticResource SectionTitle}" />
+                                        <TextBlock Text="使用 OpenAI 兼容接口。点选 AI 分析时，启动器会把筛选后的日志片段发送到此地址。" Style="{StaticResource Label}" Margin="0,7,0,14" TextWrapping="Wrap" />
+                                        <TextBlock Text="API 地址" Style="{StaticResource Label}" />
+                                        <TextBox x:Name="CrashAiEndpointBox" Margin="0,5,0,12" AutomationProperties.Name="AI API 地址"
+                                                 ToolTip="例如 https://api.openai.com/v1 或完整 chat/completions 地址" />
+                                        <TextBlock Text="API Key" Style="{StaticResource Label}" />
+                                        <PasswordBox x:Name="CrashAiKeyBox" Padding="10,7" Margin="0,5,0,12" AutomationProperties.Name="AI API Key"
+                                                     Background="{DynamicResource InputBrush}" Foreground="{DynamicResource TextBrush}"
+                                                     BorderBrush="{DynamicResource InputLineBrush}" />
+                                        <TextBlock Text="模型" Style="{StaticResource Label}" />
+                                        <TextBox x:Name="CrashAiModelBox" Margin="0,5,0,12" AutomationProperties.Name="AI 模型" />
+                                        <Button Content="保存 AI 设置" Click="SaveAi_Click" HorizontalAlignment="Left" />
+                                    </StackPanel>
+                                </Border>
+                                </StackPanel>
+
+                                <Border Style="{StaticResource Card}" Visibility="{Binding IsChecked, ElementName=ThemeSection, Converter={StaticResource BoolToVis}}">
+                                    <StackPanel>
+                                        <StackPanel Orientation="Horizontal">
+                                            <Path Style="{StaticResource SectionIcon}" Data="{StaticResource SparkIcon}" />
+                                            <TextBlock Text="界面主题" Style="{StaticResource SectionTitle}" />
+                                        </StackPanel>
+                                        <UniformGrid Rows="1" Margin="0,18,0,20">
+                                            <RadioButton x:Name="TwilightOption" Tag="Twilight" GroupName="theme" HorizontalContentAlignment="Stretch"
+                                                         Margin="0,0,6,0" Padding="10" Checked="ThemeOption_Checked" AutomationProperties.Name="暮樱深色主题">
+                                                <StackPanel>
+                                                    <Border Height="108" CornerRadius="9">
+                                                        <Border.Background>
+                                                            <ImageBrush Stretch="UniformToFill">
+                                                                <ImageBrush.ImageSource>
+                                                                    <BitmapImage DecodePixelWidth="540" UriSource="/Assets/Twilight.png" />
+                                                                </ImageBrush.ImageSource>
+                                                            </ImageBrush>
+                                                        </Border.Background>
+                                                    </Border>
+                                                    <StackPanel Orientation="Horizontal" Margin="4,10,0,3">
+                                                        <Path Style="{StaticResource Glyph}" Data="{StaticResource MoonIcon}" Margin="0,0,9,0" />
+                                                        <TextBlock Text="暮樱  ·  深色" />
+                                                    </StackPanel>
+                                                </StackPanel>
+                                            </RadioButton>
+                                            <RadioButton x:Name="CoastOption" Tag="Coast" GroupName="theme" HorizontalContentAlignment="Stretch"
+                                                         Margin="6,0,0,0" Padding="10" Checked="ThemeOption_Checked" AutomationProperties.Name="晴屿浅色主题">
+                                                <StackPanel>
+                                                    <Border Height="108" CornerRadius="9">
+                                                        <Border.Background>
+                                                            <ImageBrush Stretch="UniformToFill">
+                                                                <ImageBrush.ImageSource>
+                                                                    <BitmapImage DecodePixelWidth="540" UriSource="/Assets/Coast.png" />
+                                                                </ImageBrush.ImageSource>
+                                                            </ImageBrush>
+                                                        </Border.Background>
+                                                    </Border>
+                                                    <StackPanel Orientation="Horizontal" Margin="4,10,0,3">
+                                                        <Path Style="{StaticResource Glyph}" Data="{StaticResource SunIcon}" Margin="0,0,9,0" />
+                                                        <TextBlock Text="晴屿  ·  浅色" />
+                                                    </StackPanel>
+                                                </StackPanel>
+                                            </RadioButton>
+                                        </UniformGrid>
+                                        <Border Height="1" Background="{DynamicResource LineBrush}" Margin="0,0,0,20" />
+                                        <CheckBox x:Name="ReduceMotionBox" Content="减少动画" Checked="Motion_Changed" Unchecked="Motion_Changed" />
+                                        <CheckBox x:Name="PageTransitionsBox" Content="页面切换动画" Margin="0,12,0,0"
+                                                  Checked="Appearance_Changed" Unchecked="Appearance_Changed" />
+                                        <DockPanel Margin="0,12,0,0">
+                                            <TextBlock DockPanel.Dock="Left" Width="115" VerticalAlignment="Center" Text="动画速度" Style="{StaticResource Label}" />
+                                            <ComboBox x:Name="AnimationSpeedBox" AutomationProperties.Name="动画速度" SelectionChanged="Appearance_Changed" Width="160" HorizontalAlignment="Left">
+                                                <ComboBoxItem Content="慢速" />
+                                                <ComboBoxItem Content="标准" />
+                                                <ComboBoxItem Content="快速" />
+                                            </ComboBox>
+                                        </DockPanel>
+                                        <CheckBox x:Name="SmoothScrollBox" Content="平滑滚动" Margin="0,12,0,0"
+                                                  Checked="Appearance_Changed" Unchecked="Appearance_Changed" />
+                                        <CheckBox x:Name="BannerArtworkBox" Content="显示主页横幅插画" Margin="0,12,0,0"
+                                                  Checked="Appearance_Changed" Unchecked="Appearance_Changed" />
+                                        <TextBlock Style="{StaticResource Label}" Margin="27,6,0,0" Text="关闭页面过渡、悬停渐变和滚轮缓动。系统关闭动画时会自动生效。" />
                                     </StackPanel>
                                 </Border>
                             </StackPanel>
-                        </Grid>
+                        </ScrollViewer>
+                    </DockPanel>
 
-                        <Grid Grid.Row="4">
-                            <Grid.ColumnDefinitions>
-                                <ColumnDefinition Width="Auto" />
-                                <ColumnDefinition Width="*" />
-                            </Grid.ColumnDefinitions>
-                            <Button x:Name="StartButton" Content="启动游戏" Width="240" Style="{StaticResource AccentButton}"
-                                    Click="StartButton_Click" />
-                            <TextBlock x:Name="LaunchInfo" Grid.Column="1" Margin="14,0,0,0" VerticalAlignment="Center"
-                                       FontSize="12" Foreground="{StaticResource SubBrush}"
-                                       Text="参数按版本 JSON 自动组装" TextTrimming="CharacterEllipsis" />
-                        </Grid>
-                    </Grid>
-
-                    <!-- ========== 下载页 ========== -->
-                    <ContentControl x:Name="DownloadHost" Visibility="Collapsed" />
-                    <ContentControl x:Name="InstanceHost" Visibility="Collapsed" />
-
-                    <!-- ========== 联机页（占位，无任何联机逻辑） ========== -->
-                    <Grid x:Name="OnlinePage" Visibility="Collapsed" Margin="22,18,22,16">
-                        <StackPanel VerticalAlignment="Center" HorizontalAlignment="Center">
-                            <TextBlock Text="联机" FontSize="24" FontWeight="Bold" HorizontalAlignment="Center" />
-                            <TextBlock Text="联机功能开发中，暂不可用" FontSize="12" Margin="0,10,0,0"
-                                       HorizontalAlignment="Center" Foreground="{StaticResource SubBrush}" />
-                        </StackPanel>
-                    </Grid>
-
-                    <!-- ========== 设置页 ========== -->
-                    <ScrollViewer x:Name="SettingsPage" Visibility="Collapsed" Margin="22,18,22,16"
-                                  VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                    <ScrollViewer x:Name="AboutPage" Visibility="Collapsed" VerticalScrollBarVisibility="Auto"
+                                  HorizontalScrollBarVisibility="Disabled">
                         <StackPanel>
-                            <TextBlock Text="设置" FontSize="24" FontWeight="Bold" Margin="0,0,0,14" />
-
-                            <Border Style="{StaticResource Card}" Margin="0,0,0,12">
-                                <StackPanel>
-                                    <TextBlock Text="游戏目录" FontSize="13" FontWeight="SemiBold" Margin="0,0,0,10" />
-                                    <ComboBox x:Name="GameDirCombo" SelectionChanged="GameDirCombo_SelectionChanged" />
-                                    <Grid Margin="0,8,0,0">
-                                        <Grid.ColumnDefinitions>
-                                            <ColumnDefinition Width="*" />
-                                            <ColumnDefinition Width="Auto" />
-                                        </Grid.ColumnDefinitions>
-                                        <Button Content="添加目录" Style="{StaticResource FlatButton}"
-                                                Padding="10,4" FontSize="11" HorizontalAlignment="Left"
-                                                Click="AddGameDir_Click" />
-                                        <Button Grid.Column="1" Content="打开" Style="{StaticResource FlatButton}"
-                                                Padding="10,4" FontSize="11" Click="OpenGameDir_Click" />
-                                    </Grid>
-                                    <CheckBox x:Name="IsolationBox" Content="版本隔离（每个版本用自己的存档 / mods / 设置）"
-                                              Margin="0,14,0,0" FontSize="12" />
-                                </StackPanel>
-                            </Border>
-
-                            <Border Style="{StaticResource Card}" Margin="0,0,0,12">
-                                <StackPanel>
-                                    <TextBlock Text="Java" FontSize="13" FontWeight="SemiBold" Margin="0,0,0,10" />
-                                    <ComboBox x:Name="JavaCombo" />
-                                    <Grid Margin="0,8,0,0">
-                                        <Grid.ColumnDefinitions>
-                                            <ColumnDefinition Width="*" />
-                                            <ColumnDefinition Width="Auto" />
-                                        </Grid.ColumnDefinitions>
-                                        <Button Content="重新检测" Style="{StaticResource FlatButton}"
-                                                Padding="10,4" FontSize="11" HorizontalAlignment="Left"
-                                                Click="DetectJava_Click" />
-                                        <Button Grid.Column="1" Content="手动指定" Style="{StaticResource FlatButton}"
-                                                Padding="10,4" FontSize="11" Click="BrowseJava_Click" />
-                                    </Grid>
-                                </StackPanel>
-                            </Border>
-
-                            <Border Style="{StaticResource Card}" Margin="0,0,0,12">
-                                <StackPanel>
-                                    <TextBlock Text="内存" FontSize="13" FontWeight="SemiBold" Margin="0,0,0,10" />
-                                    <CheckBox x:Name="MultiWarnBox" Content="多开警告（再启动一个实例前先提醒）"
-                                              FontSize="12" Margin="0,0,0,10"
-                                              Checked="MultiWarn_Changed" Unchecked="MultiWarn_Changed" />
-                                    <CheckBox x:Name="AutoMemoryBox" Content="自动分配内存（清理后空闲 × 档位系数）"
-                                              FontSize="12" Checked="AutoMemory_Changed" Unchecked="AutoMemory_Changed" />
-                                    <StackPanel Orientation="Horizontal" Margin="0,10,0,0">
-                                        <RadioButton x:Name="TierLowBox" GroupName="memtier" Content="低档 ×0.3"
-                                                     FontSize="12" Margin="0,0,18,0" Checked="MemoryTier_Changed" />
-                                        <RadioButton x:Name="TierMediumBox" GroupName="memtier" Content="中档 ×0.5"
-                                                     FontSize="12" Margin="0,0,18,0" Checked="MemoryTier_Changed" />
-                                        <RadioButton x:Name="TierHighBox" GroupName="memtier" Content="高档 ×0.8"
-                                                     FontSize="12" Checked="MemoryTier_Changed" />
+                            <Grid MinHeight="160" Margin="0,0,0,16">
+                                <Border CornerRadius="18" Background="{DynamicResource PanoramaBrush}" />
+                                <Border CornerRadius="18" Background="{DynamicResource HeroShade}" />
+                                <DockPanel Margin="24" VerticalAlignment="Center">
+                                    <Control DockPanel.Dock="Left" Width="50" Height="48" Margin="0,0,16,0"
+                                             Template="{StaticResource BrandMark}" Focusable="False" />
+                                    <StackPanel>
+                                        <TextBlock Text="X Craft Launcher" Foreground="White" FontWeight="Bold"
+                                                   FontSize="30" TextWrapping="Wrap" />
+                                        <TextBlock Text="Minecraft Java 版启动器" Foreground="#E9E8FF" Margin="0,4,0,0" />
+                                        <TextBlock x:Name="AboutVersion" Foreground="#E9E8FF" Margin="0,4,0,0" />
                                     </StackPanel>
-                                    <Grid Margin="0,12,0,0">
-                                        <Grid.ColumnDefinitions>
-                                            <ColumnDefinition Width="*" />
-                                            <ColumnDefinition Width="72" />
-                                        </Grid.ColumnDefinitions>
-                                        <Slider x:Name="MemorySlider" Minimum="512" Maximum="16384"
-                                                TickFrequency="256" IsSnapToTickEnabled="True"
-                                                VerticalAlignment="Center" ValueChanged="MemorySlider_ValueChanged" />
-                                        <TextBlock x:Name="MemoryText" Grid.Column="1" Text="4096 MB"
-                                                   VerticalAlignment="Center" HorizontalAlignment="Right"
-                                                   FontSize="12" />
-                                    </Grid>
-                                    <TextBlock x:Name="MemoryFormulaText" FontSize="11"
-                                               Foreground="{StaticResource SubBrush}" TextWrapping="Wrap"
-                                               Margin="0,8,0,0"
-                                               Text="自动：清理后空闲 × 系数，向下取整到 4 的倍数，不足 1024 取 1024（不超过空闲本身）" />
-                                    <Grid Margin="0,10,0,0">
-                                        <Grid.ColumnDefinitions>
-                                            <ColumnDefinition Width="Auto" />
-                                            <ColumnDefinition Width="*" />
-                                        </Grid.ColumnDefinitions>
-                                        <Button x:Name="CleanMemoryButton" Content="立即清理内存"
-                                                Style="{StaticResource FlatButton}" Padding="10,4" FontSize="11"
-                                                Click="CleanMemory_Click" />
-                                        <TextBlock x:Name="MemoryFreeText" Grid.Column="1" Margin="10,0,0,0"
-                                                   FontSize="11" VerticalAlignment="Center"
-                                                   Foreground="{StaticResource SubBrush}"
-                                                   TextTrimming="CharacterEllipsis" Text="可用 - MB / - MB" />
-                                    </Grid>
-                                </StackPanel>
-                            </Border>
+                                </DockPanel>
+                            </Grid>
 
                             <Border Style="{StaticResource Card}" Margin="0,0,0,12">
                                 <StackPanel>
-                                    <TextBlock Text="下载源" FontSize="13" FontWeight="SemiBold" Margin="0,0,0,10" />
-                                    <CheckBox x:Name="AutoMirrorBox"
-                                              Content="自动选最快源（各测 3 次取中位数，结果缓存 30 分钟）"
-                                              FontSize="12" Checked="AutoMirror_Changed" Unchecked="AutoMirror_Changed" />
-                                    <StackPanel Orientation="Horizontal" Margin="0,10,0,0">
-                                        <RadioButton x:Name="MirrorAutoBox" GroupName="mirror" Content="自动"
-                                                     FontSize="12" Margin="0,0,16,0" Checked="MirrorKind_Changed" />
-                                        <RadioButton x:Name="MirrorOfficialBox" GroupName="mirror" Content="官方源"
-                                                     FontSize="12" Margin="0,0,16,0" Checked="MirrorKind_Changed" />
-                                        <RadioButton x:Name="MirrorBmclBox" GroupName="mirror" Content="BMCLAPI"
-                                                     FontSize="12" Margin="0,0,16,0" Checked="MirrorKind_Changed" />
-                                        <RadioButton x:Name="MirrorCustomBox" GroupName="mirror" Content="自定义镜像"
-                                                     FontSize="12" Checked="MirrorKind_Changed" />
-                                    </StackPanel>
-                                    <TextBox x:Name="CustomMirrorBox" Margin="0,8,0,0"
-                                             ToolTip="例如 https://bmclapi2.bangbang93.com"
-                                             LostFocus="CustomMirror_LostFocus" KeyDown="CustomMirror_KeyDown" />
-                                    <Grid Margin="0,10,0,0">
-                                        <Grid.ColumnDefinitions>
-                                            <ColumnDefinition Width="Auto" />
-                                            <ColumnDefinition Width="*" />
-                                        </Grid.ColumnDefinitions>
-                                        <Button x:Name="BenchButton" Content="测速" Style="{StaticResource FlatButton}"
-                                                Padding="14,4" FontSize="11" Click="Bench_Click" />
-                                        <TextBlock x:Name="BenchText" Grid.Column="1" Margin="10,0,0,0"
-                                                   FontSize="11" VerticalAlignment="Center"
-                                                   Foreground="{StaticResource SubBrush}" TextWrapping="Wrap"
-                                                   Text="还没测过" />
-                                    </Grid>
+                                    <TextBlock Text="项目简介" Style="{StaticResource SectionTitle}" />
+                                    <TextBlock Style="{StaticResource Label}" Margin="0,8,0,0"
+                                               Text="安装和启动 Minecraft 原版或 Fabric、Forge、NeoForge 模组版本。按实例管理游戏目录、模组和启动设置，并在离线、微软和皮肤站账户之间切换。" />
+                                    <WrapPanel Margin="0,12,0,0">
+                                        <Button Content="查看源代码" Style="{StaticResource QuietButton}" Margin="0,0,8,0"
+                                                Click="AboutLink_Click" Tag="https://github.com/yzzzzzzzzzzzGIT/X-Craft-Launcher" />
+                                        <Button Content="反馈问题" Style="{StaticResource QuietButton}"
+                                                Click="AboutLink_Click" Tag="https://github.com/yzzzzzzzzzzzGIT/X-Craft-Launcher/issues" />
+                                    </WrapPanel>
                                 </StackPanel>
                             </Border>
 
                             <Border Style="{StaticResource Card}">
                                 <StackPanel>
-                                    <TextBlock Text="高级参数" FontSize="13" FontWeight="SemiBold" Margin="0,0,0,10" />
-                                    <CheckBox x:Name="GcTuningBox" Content="按 Java 版本自动加 GC 参数（G1）"
-                                              FontSize="12" Margin="0,0,0,10"
-                                              Checked="GcTuning_Changed" Unchecked="GcTuning_Changed" />
-                                    <TextBlock Text="额外 JVM 参数" Style="{StaticResource Label}" />
-                                    <TextBox x:Name="JvmArgsBox" />
-                                    <TextBlock Text="额外游戏参数（追加到启动命令末尾）" Style="{StaticResource Label}"
-                                               Margin="0,12,0,4" />
-                                    <TextBox x:Name="GameArgsBox" />
+                                    <TextBlock Text="致谢" Style="{StaticResource SectionTitle}" />
+                                    <TextBlock Style="{StaticResource Label}" Margin="0,8,0,0"
+                                               Text="感谢 BMCLAPI 提供游戏下载镜像，也感谢 Modrinth 和 CurseForge 提供模组、整合包等资源的检索与下载服务。" />
+                                    <TextBlock Style="{StaticResource Label}" Margin="0,8,0,0"
+                                               Text="特别感谢 echo 和龙腾猫跃。" />
                                 </StackPanel>
                             </Border>
                         </StackPanel>
                     </ScrollViewer>
-
-                    <!-- ========== 关于页 ========== -->
-                    <Grid x:Name="AboutPage" Visibility="Collapsed" Margin="22,18,22,16">
-                        <StackPanel>
-                            <TextBlock Text="关于" FontSize="24" FontWeight="Bold" Margin="0,0,0,14" />
-                            <Border Style="{StaticResource Card}">
-                                <StackPanel>
-                                    <StackPanel Orientation="Horizontal">
-                                        <Image Source="/Assets/XCraft.ico" Width="44" Height="44"
-                                               RenderOptions.BitmapScalingMode="HighQuality" />
-                                        <StackPanel Margin="12,0,0,0" VerticalAlignment="Center">
-                                            <TextBlock Text="X Craft Launcher" FontSize="17" FontWeight="Bold" />
-                                            <TextBlock Text="v1.0.0 · 离线 / 正版 / 皮肤站" FontSize="11.5"
-                                                       Foreground="{StaticResource SubBrush}" Margin="0,3,0,0" />
-                                        </StackPanel>
-                                    </StackPanel>
-                                    <TextBlock Margin="0,16,0,0" FontSize="12.5" LineHeight="22"
-                                               Foreground="{StaticResource SubBrush}"
-                                               TextWrapping="Wrap">
-                                        启动算法参照 PCL 2.99 的解包结果实现：版本继承链合并、rules 判定、classpath 拼装、natives 处理、资源索引虚拟化。<LineBreak />
-                                        下载页支持原版 + Fabric / Forge / NeoForge 一键安装，加载器版本按所选游戏版本自动过滤。<LineBreak />
-                                        账户支持离线、微软正版（设备码流程）与皮肤站（authlib-injector）。界面骨架借 PCL 的左侧导航与卡片布局，配色为 XCraft 自有紫调。
-                                    </TextBlock>
-                                </StackPanel>
-                            </Border>
-                        </StackPanel>
-                    </Grid>
                 </Grid>
-            </Grid>
 
-            <!-- 底部进度条：只在下载 / 安装 / 启动 / 校验时出现，空闲整条隐藏 -->
-            <Grid x:Name="TaskBar" Grid.Row="2" Visibility="Collapsed" Margin="16,7,16,0">
-                <Grid.RowDefinitions>
-                    <RowDefinition Height="Auto" />
-                    <RowDefinition Height="Auto" />
-                </Grid.RowDefinitions>
-                <ProgressBar x:Name="TaskBarProgress" Grid.Row="0" Height="4" Minimum="0" Maximum="100"
-                             Value="0" Foreground="{StaticResource AccentBrush}" Background="#24242D"
-                             BorderThickness="0" IsIndeterminate="True" />
-                <TextBlock x:Name="TaskBarText" Grid.Row="1" Text="" FontSize="11.5" Margin="0,5,0,0"
-                           Foreground="{StaticResource SubBrush}" TextTrimming="CharacterEllipsis" />
+                <DockPanel Grid.Row="2" Margin="28,0">
+                    <Border DockPanel.Dock="Top" Height="1" Margin="0,8,0,0" Background="{DynamicResource LineBrush}" />
+                    <Ellipse x:Name="HintDot" Width="7" Height="7" Fill="{DynamicResource SuccessBrush}" Margin="0,0,9,0" />
+                    <TextBlock x:Name="StatusText" Style="{StaticResource Caption}" Text="就绪" FontSize="12" />
+                </DockPanel>
             </Grid>
-
-            <!-- 底部提示条 -->
-            <Border Grid.Row="3" Background="#17171C" BorderBrush="{StaticResource LineBrush}"
-                    BorderThickness="0,1,0,0">
-                <Grid Margin="16,0">
-                    <TextBlock x:Name="HintText" Text="就绪" FontSize="11.5" VerticalAlignment="Center"
-                               Foreground="{StaticResource SubBrush}" TextTrimming="CharacterEllipsis" />
-                    <TextBlock x:Name="StatusText" Text="" FontSize="11.5" VerticalAlignment="Center"
-                               HorizontalAlignment="Right" Foreground="{StaticResource SubBrush}" />
-                </Grid>
-            </Border>
         </Grid>
     </Border>
 </Window>

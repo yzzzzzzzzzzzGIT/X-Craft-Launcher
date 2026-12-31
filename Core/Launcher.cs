@@ -15,6 +15,11 @@ namespace XCraft.Core
         public string WorkDir;
         public string CommandLine;
         public List<string> Args = new List<string>();
+        internal OfflineSkinServer OfflineSkin;
+        internal string WindowTitle;
+        internal bool MaximizeWindow;
+        internal string MinecraftVersion;
+        internal string ClientJar;
     }
 
     public static class Launcher
@@ -49,16 +54,17 @@ namespace XCraft.Core
         /// 保证诊断过程碰不到真实游戏目录。
         /// </summary>
         public static LaunchPlan Build(Config cfg, GameVersion version, string javaPath, Account account, Action<string> log,
-            int xmxOverride, int javaMajor, bool gcTuning, bool dryRun)
+            int xmxOverride, int javaMajor, bool gcTuning, bool dryRun, int launcherWidth = 0, int launcherHeight = 0)
         {
             if (log == null) log = m => { };
-            string mcDir = cfg.GameDir;
+            string mcDir = string.IsNullOrEmpty(version.Root) ? cfg.GameDir : version.Root;
+            var preferences = cfg.ForInstance(mcDir, version.Id);
             if (string.IsNullOrEmpty(javaPath) || !File.Exists(javaPath))
                 throw new FileNotFoundException("还没选到可用的 Java，请点「重新检测」或手动指定 javaw.exe。");
 
             // 版本隔离：每个版本用自己的 gameDir（PCL 默认行为）
             string gameDir = mcDir;
-            if (cfg.VersionIsolation)
+            if (cfg.IsolateInstance(version))
             {
                 gameDir = Path.Combine(mcDir, "versions", version.Id);
                 if (!dryRun)
@@ -171,6 +177,11 @@ namespace XCraft.Core
                 ? "legacy"
                 : (account.Type == AccountType.Microsoft ? "msa" : "mojang");
 
+            int windowMode = preferences?.GameWindowMode ?? cfg.GameWindowMode;
+            int gameWidth = Math.Max(1, windowMode == 1 ? (preferences?.WindowWidth ?? cfg.WindowWidth)
+                : windowMode == 3 && launcherWidth > 0 ? launcherWidth : 854);
+            int gameHeight = Math.Max(1, windowMode == 1 ? (preferences?.WindowHeight ?? cfg.WindowHeight)
+                : windowMode == 3 && launcherHeight > 0 ? launcherHeight : 480);
             var map = new Dictionary<string, string>
             {
                 { "auth_player_name", playerName },
@@ -192,9 +203,9 @@ namespace XCraft.Core
                 { "classpath", classpathText },
                 { "classpath_separator", ";" },
                 { "launcher_name", "XCraftLauncher" },
-                { "launcher_version", "1.0.0" },
-                { "resolution_width", Math.Max(1, cfg.WindowWidth).ToString() },
-                { "resolution_height", Math.Max(1, cfg.WindowHeight).ToString() },
+                { "launcher_version", "1.0.1" },
+                { "resolution_width", gameWidth.ToString() },
+                { "resolution_height", gameHeight.ToString() },
                 { "user_properties", "{}" }
             };
 
@@ -213,7 +224,7 @@ namespace XCraft.Core
             args.Add("-Dfile.encoding=UTF-8");
             args.Add("-Dlog4j2.formatMsgNoLookups=true");
             args.Add("-Dminecraft.launcher.brand=XCraftLauncher");
-            args.Add("-Dminecraft.launcher.version=1.0.0");
+            args.Add("-Dminecraft.launcher.version=1.0.1");
             // 多开识别标记：重启启动器后靠命令行里的这个参数认回自己拉起的实例
             args.Add(MultiInstance.MarkerPrefix + version.Id);
 
@@ -261,6 +272,7 @@ namespace XCraft.Core
             }
 
             AddUserArgs(args, cfg.JvmArgs);
+            AddUserArgs(args, preferences?.JvmArgs);
 
             // ---- 主类与游戏参数
             args.Add(spec.MainClass);
@@ -286,24 +298,107 @@ namespace XCraft.Core
                     "--accessToken", accessToken,
                     "--userType", userType,
                     "--versionType", spec.Type ?? "release",
-                    "--width", Math.Max(1, cfg.WindowWidth).ToString(),
-                    "--height", Math.Max(1, cfg.WindowHeight).ToString()
+                    "--width", gameWidth.ToString(),
+                    "--height", gameHeight.ToString()
                 });
             }
 
+            if ((windowMode == 1 || windowMode == 3) && !args.Contains("--width"))
+                args.AddRange(new[] { "--width", gameWidth.ToString() });
+            if ((windowMode == 1 || windowMode == 3) && !args.Contains("--height"))
+                args.AddRange(new[] { "--height", gameHeight.ToString() });
+            if (windowMode == 2) args.Add("--fullscreen");
             AddUserArgs(args, cfg.GameArgs);
+            AddUserArgs(args, preferences?.GameArgs);
 
             var plan = new LaunchPlan
             {
                 JavaPath = javaPath,
                 WorkDir = gameDir,
+                MinecraftVersion = version.MinecraftVersion,
+                ClientJar = clientJar,
+                WindowTitle = string.IsNullOrWhiteSpace(preferences?.WindowTitle) ? cfg.WindowTitle : preferences.WindowTitle,
+                MaximizeWindow = windowMode == 4,
                 Args = args,
                 CommandLine = Quote(javaPath) + " " + string.Join(" ", args.Select(Quote))
             };
             return plan;
         }
 
-        public static Process Start(LaunchPlan plan, Action<string> log, Action<int> onExited)
+        internal static void AttachOfflineSkin(LaunchPlan plan, Account account, Action<string> log)
+        {
+            string path = AccountAvatarLoader.LocalPath(account?.LocalSkinId);
+            if (account?.Type != AccountType.Offline || path == null) return;
+            try
+            {
+                string injectorPath = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "authlib-injector.jar");
+                SkinSiteAuth.EnsureInjectorAsync(injectorPath, log).GetAwaiter().GetResult();
+                byte[] skin = AccountAvatarLoader.ReadLocal(path);
+                string id = string.IsNullOrEmpty(account.UuidNoDash) ? OfflineUuid(account.Name) : account.UuidNoDash;
+                var server = new OfflineSkinServer(account.Name, id, account.SlimSkin, skin);
+                plan.OfflineSkin = server;
+                plan.Args.InsertRange(0, new[]
+                {
+                    "-javaagent:" + injectorPath + "=" + server.Address,
+                    "-Dauthlibinjector.side=client",
+                    "-Dauthlibinjector.yggdrasil.prefetched=" + server.Prefetched
+                });
+                plan.CommandLine = Quote(plan.JavaPath) + " " + string.Join(" ", plan.Args.Select(Quote));
+                log?.Invoke("已启用离线账号自定义皮肤。");
+            }
+            catch (Exception ex)
+            {
+                plan.OfflineSkin?.Dispose();
+                plan.OfflineSkin = null;
+                log?.Invoke("无法加载离线皮肤，本次使用默认皮肤：" + ex.Message);
+            }
+        }
+
+        internal static void PrepareFirstLaunchOptions(LaunchPlan plan)
+        {
+            string path = Path.Combine(plan.WorkDir, "options.txt");
+            if (File.Exists(path)) return;
+
+            bool legacyLanguage = JdkInstaller.ParseMc(plan.MinecraftVersion, out int major, out int minor, out _)
+                && major == 1 && minor < 11;
+            string options = "lang:" + (legacyLanguage ? "zh_CN" : "zh_cn") + "\nonboardAccessibility:false\n";
+            int dataVersion = ReadDataVersion(plan.ClientJar);
+            if (dataVersion > 0) options = "version:" + dataVersion + "\n" + options;
+            string staging = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
+            try
+            {
+                File.WriteAllText(staging, options, new UTF8Encoding(false));
+                File.Move(staging, path);
+            }
+            catch (IOException) when (File.Exists(path))
+            {
+                // 另一个启动流程可能已经创建了同一目录的配置。
+            }
+            finally
+            {
+                File.Delete(staging);
+            }
+        }
+
+        private static int ReadDataVersion(string clientJar)
+        {
+            if (!File.Exists(clientJar)) return 0;
+            try
+            {
+                using (var jar = ZipFile.OpenRead(clientJar))
+                {
+                    var version = jar.GetEntry("version.json");
+                    if (version == null) return 0;
+                    using (var reader = new StreamReader(version.Open()))
+                        return Json.Int(Json.Get(Json.ParseText(reader.ReadToEnd()), "world_version"));
+                }
+            }
+            catch (IOException) { return 0; }
+            catch (InvalidDataException) { return 0; }
+            catch (ArgumentException) { return 0; }
+        }
+
+        public static Process Start(LaunchPlan plan, Action<string> log, Action<int, int> onExited)
         {
             // 先把最终命令行落盘：java.exe 的弹框里看不到参数，只能靠这份日志对
             string logFile = LaunchLog.Write(plan, "由「启动游戏」触发的真实启动");
@@ -327,16 +422,52 @@ namespace XCraft.Core
             process.ErrorDataReceived += (s, e) => { if (e.Data != null) log(e.Data); };
             process.Exited += (s, e) =>
             {
+                plan.OfflineSkin?.Dispose();
                 int code = 0;
                 try { code = process.ExitCode; } catch { }
                 LaunchLog.Append(logFile, "[" + DateTime.Now.ToString("HH:mm:ss") + "] 进程退出，退出码 " + code);
-                onExited(code);
+                onExited(process.Id, code);
             };
 
-            process.Start();
-            process.BeginOutputReadLine();
-            process.BeginErrorReadLine();
-            return process;
+            try
+            {
+                PrepareFirstLaunchOptions(plan);
+                process.Start();
+                process.BeginOutputReadLine();
+                process.BeginErrorReadLine();
+                if (plan.MaximizeWindow || !string.IsNullOrWhiteSpace(plan.WindowTitle))
+                    _ = ApplyWindowOptionsAsync(process, plan);
+                return process;
+            }
+            catch
+            {
+                plan.OfflineSkin?.Dispose();
+                process.Dispose();
+                throw;
+            }
+        }
+
+        private static async System.Threading.Tasks.Task ApplyWindowOptionsAsync(Process process, LaunchPlan plan)
+        {
+            try
+            {
+                for (int attempt = 0; attempt < 240; attempt++)
+                {
+                    process.Refresh();
+                    if (process.HasExited) return;
+                    IntPtr window = process.MainWindowHandle;
+                    if (window != IntPtr.Zero)
+                    {
+                        if (plan.MaximizeWindow) NativeMethods.ShowWindowAsync(window, 3);
+                        if (!string.IsNullOrWhiteSpace(plan.WindowTitle))
+                            NativeMethods.SendMessageTimeout(window, 0x000C, IntPtr.Zero, plan.WindowTitle, 2, 1000, out _);
+                        return;
+                    }
+                    await System.Threading.Tasks.Task.Delay(500).ConfigureAwait(false);
+                }
+            }
+            catch (InvalidOperationException) { }
+            catch (System.ComponentModel.Win32Exception) { }
         }
 
         // ---------------------------------------------------------------- 工具

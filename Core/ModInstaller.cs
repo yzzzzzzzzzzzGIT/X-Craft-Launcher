@@ -287,9 +287,9 @@ namespace XCraft.Core
         /// <summary>完整链路：算目录 → 解析依赖 → 批量下载。</summary>
         public static async Task<ModInstallSummary> InstallAsync(string category, IEnumerable<ResolvedFile> roots,
             string mcDir, string gameVersion, string loader, bool isolation, string versionId,
-            bool includeOptional, Action<double, string> progress, Action<string> log, CancellationToken ct)
+            bool includeOptional, Action<double, string> progress, Action<string> log, CancellationToken ct, string targetDirectory = null)
         {
-            string destDir = TargetDir(mcDir, category, isolation, versionId);
+            string destDir = targetDirectory ?? TargetDir(mcDir, category, isolation, versionId);
             foreach (ResolvedFile root in roots ?? Enumerable.Empty<ResolvedFile>())
                 root.DestDir = destDir;
 

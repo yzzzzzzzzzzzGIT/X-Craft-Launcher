@@ -4,6 +4,7 @@ using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Input;
 using XCraft.Core;
+using XCraft.Themes;
 
 namespace XCraft
 {
@@ -29,6 +30,13 @@ namespace XCraft
                     SkinApiBox.Text = current.SkinApiRoot;
             }
             TypeOffline.IsChecked = true;
+            Loaded += (s, e) =>
+            {
+                NameBox.Focus();
+                NameBox.SelectAll();
+                Motion.Enter(LoginSurface, x: 0, y: 0, duration: 170);
+            };
+            Closed += (s, e) => CancelWork();
         }
 
         private void Header_MouseDown(object sender, MouseButtonEventArgs e)
@@ -58,6 +66,8 @@ namespace XCraft
             MicrosoftPanel.Visibility = TypeMicrosoft.IsChecked == true ? Visibility.Visible : Visibility.Collapsed;
             SkinPanel.Visibility = TypeSkin.IsChecked == true ? Visibility.Visible : Visibility.Collapsed;
             OkButton.Visibility = TypeMicrosoft.IsChecked == true ? Visibility.Collapsed : Visibility.Visible;
+            OkButton.Content = TypeSkin.IsChecked == true ? "登录" : "添加账户";
+            Motion.Enter(TypeOffline.IsChecked == true ? OfflinePanel : TypeSkin.IsChecked == true ? SkinPanel : MicrosoftPanel);
             StatusText.Text = "";
         }
 
@@ -104,53 +114,64 @@ namespace XCraft
             }
         }
 
-        private void OpenVerify_Click(object sender, RoutedEventArgs e)
+        private void OpenVerify_Click(object sender, RoutedEventArgs e) => OpenVerificationPage();
+
+        private bool OpenVerificationPage()
         {
-            if (string.IsNullOrEmpty(_verifyUrl)) return;
+            if (string.IsNullOrEmpty(_verifyUrl)) return false;
             try
             {
-                System.Diagnostics.Process.Start(_verifyUrl);
+                System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(_verifyUrl)
+                {
+                    UseShellExecute = true
+                })?.Dispose();
+                return true;
             }
             catch (Exception ex)
             {
                 StatusText.Text = "打不开浏览器：" + ex.Message;
+                return false;
             }
         }
 
         private async Task LoginMicrosoftAsync()
         {
             SetWorking(true, "正在申请设备码…");
+            CodePanel.Visibility = Visibility.Collapsed;
+            OpenVerifyButton.IsEnabled = false;
+            MsStatus.Text = "";
             _cts = new CancellationTokenSource();
+            var token = _cts.Token;
             try
             {
-                var info = await MicrosoftAuth.StartAsync(_clientId, _cts.Token);
+                var info = await MicrosoftAuth.StartAsync(_clientId, token);
+                token.ThrowIfCancellationRequested();
                 _userCode = info.UserCode;
                 _verifyUrl = string.IsNullOrEmpty(info.VerificationUriComplete)
                     ? info.VerificationUri
                     : info.VerificationUriComplete;
 
                 MsCodeText.Text = info.UserCode;
-                StatusText.Text = "设备码 " + info.UserCode + " 已自动复制，在浏览器里输入即可";
-
+                CodePanel.Visibility = Visibility.Visible;
                 try
                 {
                     Clipboard.SetText(info.UserCode);
+                    StatusText.Text = "设备码已复制到剪切板。";
                 }
                 catch
                 {
+                    StatusText.Text = "请在浏览器里输入上方的设备码。";
                 }
 
-                try
-                {
-                    System.Diagnostics.Process.Start(_verifyUrl);
-                }
-                catch
-                {
-                }
-
-                MsStatus.Text = "等待你在网页上完成授权…";
+                MsStatus.Text = "设备码已就绪，1 秒后打开微软验证网页…";
+                await Task.Delay(TimeSpan.FromSeconds(1), token);
+                token.ThrowIfCancellationRequested();
+                bool opened = OpenVerificationPage();
+                OpenVerifyButton.IsEnabled = true;
+                MsStatus.Text = opened ? "等待你在网页上完成授权…" : "请点击「打开验证网页」后完成授权。";
                 var account = await MicrosoftAuth.WaitForLoginAsync(info, _clientId,
-                    m => Dispatcher.Invoke(() => MsStatus.Text = m), _cts.Token);
+                    m => Dispatcher.Invoke(() => MsStatus.Text = m), token);
+                if (token.IsCancellationRequested) return;
                 Result = account;
                 StatusText.Text = "登录成功：" + account.Name;
                 DialogResult = true;
@@ -186,6 +207,9 @@ namespace XCraft
             try
             {
                 var account = await SkinSiteAuth.LoginAsync(api, user, pass, _cts.Token);
+                StatusText.Text = "正在缓存账户皮肤…";
+                await AccountAvatarLoader.LoadProfileAsync(account, _cts.Token);
+                if (_cts.IsCancellationRequested) return;
                 Result = account;
                 StatusText.Text = "登录成功：" + account.Name;
                 DialogResult = true;
@@ -207,8 +231,14 @@ namespace XCraft
         private void SetWorking(bool working, string status)
         {
             _working = working;
+            LoginModes.IsEnabled = !working;
             OkButton.IsEnabled = !working;
             MsLoginButton.IsEnabled = !working;
+            if (!working)
+            {
+                _cts?.Dispose();
+                _cts = null;
+            }
             if (status != null) StatusText.Text = status;
         }
 

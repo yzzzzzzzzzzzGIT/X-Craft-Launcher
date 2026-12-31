@@ -1,5 +1,6 @@
 using System;
 using System.IO;
+using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Threading;
 
@@ -7,22 +8,28 @@ namespace XCraft
 {
     public partial class App : Application
     {
+        static App()
+        {
+            AppDomain.CurrentDomain.AssemblyResolve += Core.EmbeddedWebView.ResolveAssembly;
+        }
+
         protected override void OnStartup(StartupEventArgs e)
         {
             foreach (string arg in e.Args ?? new string[0])
             {
+                const string workerArgument = "--terracotta-worker=";
+                if (arg.StartsWith(workerArgument, StringComparison.Ordinal))
+                {
+                    int result = Guid.TryParseExact(arg.Substring(workerArgument.Length), "N", out Guid channel)
+                        ? Task.Run(() => Core.TerracottaBroker.RunWorkerAsync(channel)).GetAwaiter().GetResult() : 1;
+                    Shutdown(result);
+                    return;
+                }
+
                 if (string.Equals(arg, "--dumpplan", StringComparison.OrdinalIgnoreCase))
                 {
                     // 只拼启动参数并落盘到 logs\launch-*.log，不启动任何游戏进程
                     Shutdown(Core.LaunchProbe.Dump());
-                    return;
-                }
-
-                if (arg.StartsWith("--multick", StringComparison.OrdinalIgnoreCase))
-                {
-                    // 不启动任何游戏：只用假进程快照把多开判定跑一遍，判定依据写 logs\multi-*.log
-                    string ckDir = arg.Length > 9 ? arg.Substring(9).TrimStart('=').Trim('"') : null;
-                    Shutdown(Core.MultiCheck.Run(ckDir));
                     return;
                 }
 
@@ -66,6 +73,8 @@ namespace XCraft
 
             base.OnStartup(e);
             DispatcherUnhandledException += OnDispatcherUnhandledException;
+            MainWindow = new MainWindow();
+            MainWindow.Show();
         }
 
         private void OnDispatcherUnhandledException(object sender, DispatcherUnhandledExceptionEventArgs e)

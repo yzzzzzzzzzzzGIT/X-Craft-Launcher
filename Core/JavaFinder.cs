@@ -125,18 +125,8 @@ namespace XCraft.Core
                 }
             }
 
-            // 启动器自己下好的 Java：<启动器目录>\runtime\**
-            try
-            {
-                if (Directory.Exists(JdkInstaller.RuntimeRoot))
-                {
-                    foreach (string exe in Directory.GetFiles(JdkInstaller.RuntimeRoot, "javaw.exe", SearchOption.AllDirectories))
-                        Add(exe);
-                }
-            }
-            catch
-            {
-            }
+            // 只加入已经安装完成的启动器 Java。
+            foreach (var runtime in JdkInstaller.ListLocal()) Add(runtime.Path);
 
             var list = new List<JavaEntry>();
             foreach (string path in paths)
@@ -193,7 +183,7 @@ namespace XCraft.Core
             return bit32;
         }
 
-        private static string ProbeVersion(string javaPath, out int major)        {
+        internal static string ProbeVersion(string javaPath, out int major)        {
             major = 0;
             try
             {

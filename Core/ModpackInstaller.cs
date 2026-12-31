@@ -479,7 +479,7 @@ namespace XCraft.Core
         public static async Task<ModpackInstallResult> InstallAsync(string archivePath, ModpackInfo info,
             string mcDir, string instanceName, bool versionIsolation, string javaPath,
             Action<string> log, Action<double, string> progress, CancellationToken ct,
-            Func<ModpackFile, bool> confirmOptional = null, string curseForgeKey = null)
+            Func<ModpackFile, bool> confirmOptional = null, string curseForgeKey = null, bool overwriteClientFiles = true)
         {
             if (info == null) info = Analyze(archivePath);
             if (info.Kind == ModpackKind.Unknown)
@@ -491,7 +491,7 @@ namespace XCraft.Core
             if (info.Kind == ModpackKind.PlainClient)
             {
                 progress(5, "解压客户端压缩包");
-                ExtractAll(archivePath, mcDir, ct, p => progress(5 + p * 0.9, "解压中"));
+                ExtractAll(archivePath, mcDir, ct, p => progress(5 + p * 0.9, "解压中"), overwriteClientFiles);
                 result.VersionId = info.ClientVersionId;
                 result.InstanceDir = mcDir;
                 progress(100, "完成");
@@ -610,9 +610,9 @@ namespace XCraft.Core
         private static void ResolveCurseForgeFiles(ModpackInfo info, string apiKey,
             ModpackInstallResult result, Action<string> log)
         {
-            if (string.IsNullOrWhiteSpace(apiKey))
+            if (!CurseForge.CanAccess(apiKey))
             {
-                result.Warnings.Add("没有配置 CurseForge API Key：只导入了 overrides，模组需要自己补。");
+                result.Warnings.Add("CurseForge 服务不可用，已导入 overrides，请补齐模组。");
                 return;
             }
 
@@ -683,14 +683,15 @@ namespace XCraft.Core
 
         // ------------------------------------------------------------ 解压
 
-        public static void ExtractAll(string archivePath, string targetDir, CancellationToken ct, Action<double> progress)
+        public static void ExtractAll(string archivePath, string targetDir, CancellationToken ct, Action<double> progress,
+            bool overwrite = true)
         {
             using (var zip = ZipFile.OpenRead(archivePath))
-                ExtractPrefix(zip, "", targetDir, ct, progress, null);
+                ExtractPrefix(zip, "", targetDir, ct, progress, null, overwrite);
         }
 
         public static void ExtractPrefix(ZipArchive zip, string prefix, string targetDir,
-            CancellationToken ct, Action<double> progress, Action<string> log)
+            CancellationToken ct, Action<double> progress, Action<string> log, bool overwrite = true)
         {
             Directory.CreateDirectory(targetDir);
             var entries = zip.Entries
@@ -698,6 +699,18 @@ namespace XCraft.Core
                 .Where(e => prefix.Length == 0 || e.FullName.StartsWith(prefix, StringComparison.OrdinalIgnoreCase))
                 .ToList();
             if (entries.Count == 0) return;
+
+            if (!overwrite)
+            {
+                foreach (var entry in entries)
+                {
+                    ct.ThrowIfCancellationRequested();
+                    string destination = Path.Combine(targetDir, entry.FullName.Substring(prefix.Length)
+                        .Replace('/', Path.DirectorySeparatorChar));
+                    if (IsInside(targetDir, destination) && (File.Exists(destination) || Directory.Exists(destination)))
+                        throw new IOException("游戏目录已有同名文件：" + entry.FullName);
+                }
+            }
 
             int done = 0;
             foreach (ZipArchiveEntry entry in entries)
@@ -711,9 +724,9 @@ namespace XCraft.Core
                 try
                 {
                     Directory.CreateDirectory(Path.GetDirectoryName(dest));
-                    entry.ExtractToFile(dest, true);
+                    entry.ExtractToFile(dest, overwrite);
                 }
-                catch (Exception ex)
+                catch (Exception ex) when (overwrite)
                 {
                     log?.Invoke("解压失败 " + relative + "：" + ex.Message);
                 }

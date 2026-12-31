@@ -13,6 +13,7 @@ namespace XCraft.Core
     {
         public int Pid;
         public string VersionId;
+        public string Root;
         public DateTime StartTime;
         public int XmxMb;
 
@@ -480,7 +481,15 @@ namespace XCraft.Core
             foreach (var local in registry.Snapshot())
             {
                 if (local.Pid <= 0) continue;
-                if (merged.ContainsKey(local.Pid)) continue;
+                if (merged.TryGetValue(local.Pid, out var found))
+                {
+                    if (local.Root != null && string.Equals(local.VersionId, found.VersionId, StringComparison.OrdinalIgnoreCase))
+                    {
+                        found.Root = local.Root;
+                        if (local.XmxMb > 0) found.XmxMb = local.XmxMb;
+                    }
+                    continue;
+                }
                 if (!alive(local.Pid)) continue;
                 if (verify != null && !verify(local)) continue;
                 merged[local.Pid] = local;

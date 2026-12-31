@@ -1,5 +1,7 @@
 using System;
+using System.Net;
 using System.Net.Http;
+using System.Net.Http.Headers;
 using System.Threading;
 using System.Threading.Tasks;
 
@@ -7,12 +9,12 @@ namespace XCraft.Core
 {
     /// <summary>
     /// 微软正版登录：device code 流程 → Xbox Live → XSTS → Minecraft Services。
-    /// 默认 client_id 是 PCL 的 Azure 应用（所以授权页面会显示 "PCL 启动器"）；
-    /// 想让页面显示自己的名字，需要到 Azure 注册一个「移动和桌面应用」并把 client_id 填到设置里。
+    /// 默认 client_id 是 XCL 自己注册的 Azure 应用（非 PCL 的），已在 Mojang 走 AppID 白名单审批；
+    /// 换别的应用要重新过白名单，否则 login_with_xbox 会返回 401 Invalid app registration。
     /// </summary>
     public static class MicrosoftAuth
     {
-        public const string DefaultClientId = "fe72edc2-3a6f-4280-90e8-e2beb64ce7e1";
+        public const string DefaultClientId = "b26fdc83-5f17-42f4-aab6-83c5018ceb7e";
         private const string Scope = "XboxLive.signin offline_access";
         private const string DeviceCodeUrl = "https://login.microsoftonline.com/consumers/oauth2/v2.0/devicecode";
         private const string TokenUrl = "https://login.microsoftonline.com/consumers/oauth2/v2.0/token";
@@ -96,10 +98,74 @@ namespace XCraft.Core
             if (string.IsNullOrEmpty(accessToken))
                 throw new InvalidOperationException("等待超时，没等到授权。");
 
-            return await TradeForMinecraftAsync(accessToken, refreshToken, log, ct).ConfigureAwait(false);
+            return await TradeForMinecraftAsync(accessToken, refreshToken, log, ct, cacheSkin: true).ConfigureAwait(false);
         }
 
-        /// <summary>用 refresh_token 续期（令牌一般 24 小时）。</summary>
+        private const string ProfileEndpoint = "https://api.minecraftservices.com/minecraft/profile";
+        private static readonly HttpClient ProfileClient = new HttpClient(
+            new HttpClientHandler { AllowAutoRedirect = false }) { Timeout = TimeSpan.FromSeconds(25) };
+
+        private static HttpRequestMessage CreateProfileRequest(HttpMethod method, string path, string token)
+        {
+            var request = new HttpRequestMessage(method, ProfileEndpoint + path);
+            request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
+            return request;
+        }
+
+        internal static HttpRequestMessage CreateSkinRequest(string token, byte[] png, bool slim)
+        {
+            var request = png == null
+                ? CreateProfileRequest(HttpMethod.Delete, "/skins/active", token)
+                : CreateProfileRequest(HttpMethod.Post, "/skins", token);
+            if (png != null)
+            {
+                var body = new MultipartFormDataContent();
+                body.Add(new StringContent(slim ? "slim" : "classic"), "variant");
+                var skin = new ByteArrayContent(png);
+                skin.Headers.ContentType = new MediaTypeHeaderValue("image/png");
+                body.Add(skin, "file", "skin.png");
+                request.Content = body;
+            }
+            return request;
+        }
+
+        internal static async Task<HttpStatusCode> ChangeSkinAsync(Account account, byte[] png, bool slim)
+        {
+            if (account.Type != AccountType.Microsoft || string.IsNullOrWhiteSpace(account.AccessToken))
+                throw new InvalidOperationException("请先登录 Minecraft Java 正版账户。");
+            using (var request = CreateSkinRequest(account.AccessToken, png, slim))
+            using (var response = await ProfileClient.SendAsync(request).ConfigureAwait(false))
+                return response.StatusCode;
+        }
+
+        internal static HttpRequestMessage CreateCapeRequest(string token, Guid? capeId)
+        {
+            var request = CreateProfileRequest(capeId.HasValue ? HttpMethod.Put : HttpMethod.Delete, "/capes/active", token);
+            if (capeId.HasValue)
+                request.Content = new StringContent(Json.Ser.Serialize(new { capeId }), System.Text.Encoding.UTF8, "application/json");
+            return request;
+        }
+
+        internal static async Task<HttpStatusCode> ChangeCapeAsync(Account account, Guid? capeId)
+        {
+            using (var request = CreateCapeRequest(account.AccessToken, capeId))
+            using (var response = await ProfileClient.SendAsync(request).ConfigureAwait(false))
+                return response.StatusCode;
+        }
+
+        internal static async Task<Tuple<HttpStatusCode, System.Collections.Generic.Dictionary<string, object>>> ReadProfileAsync(Account account)
+        {
+            using (var request = CreateProfileRequest(HttpMethod.Get, "", account.AccessToken))
+            using (var response = await ProfileClient.SendAsync(request).ConfigureAwait(false))
+            {
+                var profile = response.IsSuccessStatusCode
+                    ? Json.ParseText(await response.Content.ReadAsStringAsync().ConfigureAwait(false))
+                    : null;
+                return Tuple.Create(response.StatusCode, profile);
+            }
+        }
+
+        /// <summary>用 refresh_token 续期。</summary>
         public static async Task<Account> RefreshAsync(Account account, string clientId, Action<string> log,
             CancellationToken ct = default(CancellationToken))
         {
@@ -122,7 +188,7 @@ namespace XCraft.Core
         }
 
         private static async Task<Account> TradeForMinecraftAsync(string msAccessToken, string refreshToken,
-            Action<string> log, CancellationToken ct)
+            Action<string> log, CancellationToken ct, bool cacheSkin = false)
         {
             log("微软授权成功，换 Xbox Live 令牌…");
             string xblJson = "{\"Properties\":{\"AuthMethod\":\"RPS\",\"SiteName\":\"user.auth.xboxlive.com\"," +
@@ -219,7 +285,7 @@ namespace XCraft.Core
 
             log("正版登录成功：" + name);
             long expiresAt = DateTimeOffset.UtcNow.ToUnixTimeSeconds() + expiresIn - 120;
-            return new Account
+            var account = new Account
             {
                 Type = AccountType.Microsoft,
                 Name = name,
@@ -228,6 +294,21 @@ namespace XCraft.Core
                 RefreshToken = refreshToken,
                 ExpiresAt = expiresAt
             };
+            if (cacheSkin)
+            {
+                log("正在缓存账户皮肤…");
+                foreach (var skin in Json.GetArr(profile, "skins") ?? new object[0])
+                {
+                    var texture = Json.Obj(skin);
+                    if (Json.GetStr(texture, "state") != "ACTIVE") continue;
+                    await AccountAvatarLoader.CacheTextureAsync(account, Json.GetStr(texture, "url"),
+                        Json.GetStr(texture, "variant") == "SLIM", ct).ConfigureAwait(false);
+                    break;
+                }
+                if (string.IsNullOrEmpty(account.ProfileSkinPng))
+                    await AccountAvatarLoader.LoadProfileAsync(account, ct).ConfigureAwait(false);
+            }
+            return account;
         }
     }
 }

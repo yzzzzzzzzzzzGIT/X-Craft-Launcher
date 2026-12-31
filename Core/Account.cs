@@ -21,6 +21,10 @@ namespace XCraft.Core
         public long ExpiresAt { get; set; }
         public string SkinApiRoot { get; set; } = "";
         public string SkinApiName { get; set; } = "";
+        public string LocalSkinId { get; set; } = "";
+        public bool SlimSkin { get; set; }
+        public string ProfileSkinPng { get; set; } = "";
+        public bool ProfileSkinSlim { get; set; }
 
         public string TypeName
         {
@@ -56,7 +60,11 @@ namespace XCraft.Core
                 RefreshToken = RefreshToken,
                 ExpiresAt = ExpiresAt,
                 SkinApiRoot = SkinApiRoot,
-                SkinApiName = SkinApiName
+                SkinApiName = SkinApiName,
+                LocalSkinId = LocalSkinId,
+                SlimSkin = SlimSkin,
+                ProfileSkinPng = ProfileSkinPng,
+                ProfileSkinSlim = ProfileSkinSlim
             };
         }
 

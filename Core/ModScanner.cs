@@ -4,6 +4,8 @@ using System.IO;
 using System.IO.Compression;
 using System.Linq;
 using System.Text;
+using System.Windows.Media;
+using System.Windows.Media.Imaging;
 
 namespace XCraft.Core
 {
@@ -12,6 +14,7 @@ namespace XCraft.Core
     {
         public string FilePath { get; set; }
         public string FileName { get; set; }
+        public ImageSource Icon { get; set; }
         public string Name { get; set; }
         public string ModId { get; set; }
         public string Version { get; set; }
@@ -119,6 +122,7 @@ namespace XCraft.Core
                         mod.Name = Json.GetStr(root, "name") ?? HardenName(mod.ModId);
                         mod.Version = Clean(Json.GetStr(root, "version")) ?? FallbackVersion(mod.FileName);
                         mod.RequiresMc = FirstDependency(root, "depends", "minecraft");
+                        mod.Icon = ReadIcon(zip, Json.Get(root, "icon"));
                         return;
                     }
                 }
@@ -133,6 +137,7 @@ namespace XCraft.Core
                         mod.ModId = Json.GetStr(root, "quilt_loader.id");
                         mod.Name = Json.GetStr(root, "quilt_loader.metadata.name") ?? HardenName(mod.ModId);
                         mod.Version = Clean(Json.GetStr(root, "quilt_loader.version")) ?? FallbackVersion(mod.FileName);
+                        mod.Icon = ReadIcon(zip, Json.Get(root, "quilt_loader.metadata.icon"));
                         return;
                     }
                 }
@@ -146,7 +151,8 @@ namespace XCraft.Core
                     mod.ModId = TomlValue(text, "modId");
                     mod.Name = TomlValue(text, "displayName") ?? HardenName(mod.ModId);
                     mod.Version = Clean(TomlValue(text, "version")) ?? FallbackVersion(mod.FileName);
-                    mod.RequiresMc = TomlDependencyRange(text) ?? null;
+                    mod.RequiresMc = TomlDependencyRange(text);
+                    mod.Icon = ReadIcon(zip, TomlValue(text, "logoFile"));
                     return;
                 }
 
@@ -161,6 +167,7 @@ namespace XCraft.Core
                         mod.Loader = mod.Loader ?? "Forge";
                         mod.ModId = Json.GetStr(first, "modid");
                         mod.Name = Json.GetStr(first, "name") ?? HardenName(mod.ModId);
+                        mod.Icon = ReadIcon(zip, Json.Get(first, "logoFile"));
                         mod.Version = Clean(Json.GetStr(first, "version")) ?? FallbackVersion(mod.FileName);
                         if (string.IsNullOrEmpty(mod.RequiresMc))
                             mod.RequiresMc = Clean(Json.GetStr(first, "mcversion"));
@@ -170,6 +177,39 @@ namespace XCraft.Core
 
                 if (Find(zip, "META-INF/MANIFEST.MF") != null && string.IsNullOrEmpty(mod.Loader))
                     mod.Loader = "jar";
+            }
+        }
+
+        private static ImageSource ReadIcon(ZipArchive zip, object metadata)
+        {
+            string path = metadata as string;
+            var sizes = Json.Obj(metadata);
+            if (sizes != null)
+                path = sizes.OrderBy(entry => Math.Abs(Json.Int(entry.Key, 64) - 64))
+                    .Select(entry => entry.Value as string).FirstOrDefault(value => !string.IsNullOrEmpty(value));
+            if (string.IsNullOrWhiteSpace(path)) return null;
+            var icon = Find(zip, path.Trim().TrimStart('/'));
+            if (icon == null || icon.Length > 1024 * 1024) return null;
+            try
+            {
+                using (var stream = icon.Open())
+                using (var data = new MemoryStream())
+                {
+                    stream.CopyTo(data);
+                    data.Position = 0;
+                    var image = new BitmapImage();
+                    image.BeginInit();
+                    image.StreamSource = data;
+                    image.DecodePixelWidth = 64;
+                    image.CacheOption = BitmapCacheOption.OnLoad;
+                    image.EndInit();
+                    image.Freeze();
+                    return image;
+                }
+            }
+            catch (Exception ex) when (ex is IOException || ex is FormatException || ex is NotSupportedException)
+            {
+                return null;
             }
         }
 

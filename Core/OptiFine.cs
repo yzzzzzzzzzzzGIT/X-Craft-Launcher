@@ -19,6 +19,7 @@ namespace XCraft.Core
         public string ForgeRequirement;
         public string DisplayName;
         public bool IsPreview;
+        public bool ForgeUnsupported;
 
         public string DownloadUrl => OptiFine.DownloadUrl(McVersion, Type, Patch);
 
@@ -84,8 +85,24 @@ namespace XCraft.Core
 
         public static List<OptiFineVersion> FetchList()
         {
-            string json = Downloader.GetString(VersionListUrl);
-            return ParseList(json);
+            for (int attempt = 0; ; attempt++)
+            {
+                using (var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(8)))
+                {
+                    try
+                    {
+                        string json = Downloader.GetStringWithHeaderAsync(VersionListUrl, "Connection", "close", timeout.Token)
+                            .GetAwaiter().GetResult();
+                        return ParseList(json);
+                    }
+                    catch (Exception ex) when (attempt == 0 &&
+                        (ex is OperationCanceledException || ex is System.Net.Http.HttpRequestException)) { }
+                    catch (OperationCanceledException)
+                    {
+                        throw new IOException("获取 OptiFine 版本列表超时。");
+                    }
+                }
+            }
         }
 
         public static List<OptiFineVersion> ParseList(string json)
@@ -122,6 +139,7 @@ namespace XCraft.Core
                     Patch = patch,
                     FileName = Json.GetStr(node, "filename"),
                     ForgeRequirement = forge,
+                    ForgeUnsupported = forge == null,
                     IsPreview = patch.IndexOf("pre", StringComparison.OrdinalIgnoreCase) >= 0
                 };
                 version.DisplayName = (mc + " " + type.Replace("HD_U", "").Replace("_", " ").Trim() + " " + patch).Trim();
@@ -242,17 +260,23 @@ namespace XCraft.Core
         /// <summary>Forge 版本要求：OptiFine 清单里写 "36.2.34" 就比版本串，写 "36" 就比 revision。</summary>
         public static bool FitsForge(OptiFineVersion version, string forgeVersion)
         {
-            if (version == null) return false;
+            if (version == null || version.ForgeUnsupported) return false;
             if (string.IsNullOrEmpty(version.ForgeRequirement)) return true;
             if (string.IsNullOrEmpty(forgeVersion)) return false;
 
             string required = version.ForgeRequirement.Trim();
             string actual = forgeVersion.Trim();
+            string gamePrefix = version.McVersion + "-";
+            if (!string.IsNullOrEmpty(version.McVersion) && actual.StartsWith(gamePrefix, StringComparison.OrdinalIgnoreCase))
+                actual = actual.Substring(gamePrefix.Length).Split('-')[0];
             if (required.Contains(".")) return string.Equals(required, actual, StringComparison.OrdinalIgnoreCase);
 
-            int dot = actual.IndexOf('.');
-            string revision = dot > 0 ? actual.Substring(0, dot) : actual;
-            return string.Equals(required, revision, StringComparison.OrdinalIgnoreCase);
+            if (Version.TryParse(actual, out var parsed))
+            {
+                int revision = parsed.Revision >= 0 ? parsed.Revision : parsed.Build;
+                return revision >= 0 && string.Equals(required, revision.ToString(), StringComparison.Ordinal);
+            }
+            return false;
         }
 
         /// <summary>

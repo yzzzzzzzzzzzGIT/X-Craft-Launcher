@@ -1,0 +1,14 @@
+Terracotta 0.4.2 (陶瓦联机)
+Copyright burningtnt and the Terracotta contributors.
+Distributed under GNU AGPL v3 or later with the upstream packaging and IPC exceptions.
+
+Source and exception text:
+https://github.com/burningtnt/Terracotta/tree/v0.4.2
+Official binaries:
+https://github.com/burningtnt/Terracotta/releases/tag/v0.4.2
+
+The Windows x64 and ARM64 executables and accompanying Microsoft Visual C++ runtime
+DLLs are unmodified files from the corresponding official release archives.
+Archive SHA-256:
+Windows x64   07ebe139e3ca5f74576e58b1a96efe59abdfbe148d3f1a49bfdca8b6f70745f0
+Windows ARM64 acfab0a87a02dedc6dab7c05303186c8907f56f815548b693fb3324358da7d14

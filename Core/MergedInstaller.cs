@@ -16,7 +16,116 @@ namespace XCraft.Core
     {
         public static async Task<string> InstallAsync(string mcDir, RemoteVersion remote, LoaderKind kind,
             string loaderVersion, string javaPath, Action<string> log, Action<double, string> progress,
-            CancellationToken ct, string preferredId = null)
+            CancellationToken ct, string preferredId = null, OptiFineVersion optiFine = null, bool isolation = true)
+        {
+            if (optiFine == null)
+                return await InstallGameAsync(mcDir, remote, kind, loaderVersion, javaPath, log, progress, ct, preferredId)
+                    .ConfigureAwait(false);
+
+            if (kind != LoaderKind.Forge || !string.Equals(optiFine.McVersion, remote.Id, StringComparison.OrdinalIgnoreCase) ||
+                !OptiFine.FitsForge(optiFine, loaderVersion))
+                throw new InvalidOperationException("OptiFine 与所选游戏或 Forge 版本不兼容。");
+
+            string fileName = Path.GetFileName(optiFine.FileName);
+            if (string.IsNullOrEmpty(fileName)) fileName = OptiFine.VersionIdOf(optiFine) + ".jar";
+            if (!fileName.EndsWith(".jar", StringComparison.OrdinalIgnoreCase) ||
+                fileName.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0)
+                throw new InvalidOperationException("OptiFine 文件名无效。");
+
+            Directory.CreateDirectory(mcDir);
+            string staging = Path.Combine(mcDir, ".xc-optifine-" + Guid.NewGuid().ToString("N") + ".part");
+            try
+            {
+                await Downloader.DownloadGameFileAsync(optiFine.DownloadUrl, staging, 0, null,
+                    null, ct).ConfigureAwait(false);
+                using (var archive = System.IO.Compression.ZipFile.OpenRead(staging))
+                    if (archive.Entries.Count == 0) throw new IOException("OptiFine JAR 内容为空。");
+
+                string versionId = await InstallGameAsync(mcDir, remote, kind, loaderVersion, javaPath, log,
+                    (p, t) => progress(p * 0.95, t), ct, preferredId).ConfigureAwait(false);
+                string mods = ModScanner.ModsDir(InstanceExporter.InstanceDir(mcDir, versionId, isolation));
+                Directory.CreateDirectory(mods);
+                string dest = Path.Combine(mods, fileName);
+                if (!File.Exists(dest)) File.Move(staging, dest);
+                progress(100, "OptiFine 已安装");
+                return versionId;
+            }
+            finally
+            {
+                TryDelete(staging);
+            }
+        }
+
+        internal static RemoteVersion FindBaseVersion(GameVersion version)
+        {
+            var manifest = GameDownloader.FetchVersions();
+            return manifest.FirstOrDefault(remote => string.Equals(remote.Id, version.MinecraftVersion, StringComparison.OrdinalIgnoreCase))
+                ?? manifest.FirstOrDefault(remote => !string.IsNullOrEmpty(remote.ReleaseTime) &&
+                    DateTimeOffset.TryParse(remote.ReleaseTime, out var official) &&
+                    DateTimeOffset.TryParse(version.ReleaseTime, out var installed) && official == installed)
+                ?? throw new InvalidOperationException("无法从版本信息确定这个实例对应的原版 Minecraft 版本。");
+        }
+
+        internal static async Task ReplaceLoaderAsync(GameVersion version, RemoteVersion remote, LoaderKind kind,
+            string loaderVersion, string javaPath, Action<string> status, CancellationToken token)
+        {
+            string staging = Path.Combine(version.Root, ".xcraft-loader-" + Guid.NewGuid().ToString("N"));
+            try
+            {
+                string id = await InstallAsync(staging, remote, kind, loaderVersion, javaPath, AppLog.Info,
+                    (p, t) => status($"{p:0}% · {t}"), token).ConfigureAwait(false);
+                token.ThrowIfCancellationRequested();
+                status("正在应用加载器文件…");
+                foreach (string dependency in new[] { "libraries", "assets", "resources" })
+                {
+                    string source = Path.Combine(staging, dependency);
+                    if (!Directory.Exists(source)) continue;
+                    foreach (string file in Directory.EnumerateFiles(source, "*", SearchOption.AllDirectories))
+                    {
+                        token.ThrowIfCancellationRequested();
+                        string target = Path.Combine(version.Root, dependency, file.Substring(source.Length + 1));
+                        Directory.CreateDirectory(Path.GetDirectoryName(target));
+                        if (!File.Exists(target))
+                        {
+                            try { File.Move(file, target); }
+                            catch (IOException) when (File.Exists(target)) { }
+                        }
+                    }
+                }
+
+                string installed = Path.Combine(staging, "versions", id);
+                string stagedJson = Path.Combine(installed, id + ".json");
+                var metadata = Json.ParseFile(stagedJson);
+                metadata["id"] = version.Id;
+                metadata["jar"] = version.Id;
+                metadata["xcraftBaseVersion"] = remote.Id;
+                File.WriteAllText(stagedJson, Json.Ser.Serialize(metadata));
+                token.ThrowIfCancellationRequested();
+                CommitReplacement(stagedJson, Path.Combine(installed, id + ".jar"), version.JsonPath,
+                    Path.Combine(version.DirPath, version.Id + ".jar"));
+            }
+            finally { TryDelete(staging); }
+        }
+
+        internal static void CommitReplacement(string stagedJson, string stagedJar, string targetJson, string targetJar)
+        {
+            bool hadJar = File.Exists(targetJar);
+            string backup = targetJar + "." + Guid.NewGuid().ToString("N") + ".bak";
+            if (hadJar) File.Replace(stagedJar, targetJar, backup);
+            else File.Move(stagedJar, targetJar);
+            try { File.Replace(stagedJson, targetJson, null); }
+            catch
+            {
+                if (hadJar) File.Replace(backup, targetJar, null);
+                else File.Delete(targetJar);
+                throw;
+            }
+            TryDelete(backup);
+        }
+
+        private static async Task<string> InstallGameAsync(string mcDir, RemoteVersion remote, LoaderKind kind,
+            string loaderVersion, string javaPath, Action<string> log, Action<double, string> progress,
+            CancellationToken ct, string preferredId)
         {
             if (kind == LoaderKind.None)
             {
@@ -32,7 +141,8 @@ namespace XCraft.Core
 
             string vanillaId = remote.Id;
             string vanillaDir = Path.Combine(mcDir, "versions", vanillaId);
-            bool vanillaExisted = File.Exists(Path.Combine(vanillaDir, vanillaId + ".json"));
+            string vanillaJson = Path.Combine(vanillaDir, vanillaId + ".json");
+            bool vanillaExisted = Directory.Exists(vanillaDir);
 
             // 1. 原版元数据
             log($"获取原版 {vanillaId} 元数据（镜像优先）");
@@ -51,10 +161,10 @@ namespace XCraft.Core
                 Directory.CreateDirectory(targetDir);
             }
 
-            // 3. 原版文件：客户端 jar 直接落到目标目录（Fabric）或临时位置（Forge）
+            // Forge 安装器会复用标准原版目录里的客户端，避免重复从官方下载。
             string clientJar = kind == LoaderKind.Fabric
                 ? Path.Combine(targetDir, targetId + ".jar")
-                : Path.Combine(Path.GetTempPath(), "xc-client-" + Guid.NewGuid().ToString("N") + ".jar");
+                : Path.Combine(vanillaDir, vanillaId + ".jar");
 
             progress(1, "下载原版文件（libraries / assets）");
             await GameDownloader.DownloadFilesAsync(mcDir, vanillaNode, clientJar,
@@ -72,22 +182,18 @@ namespace XCraft.Core
             else
             {
                 progress(72, $"运行 {LoaderResolver.DisplayName(kind)} 安装器…");
+                Directory.CreateDirectory(vanillaDir);
+                bool addedVanillaJson = !File.Exists(vanillaJson);
+                if (addedVanillaJson) File.WriteAllText(vanillaJson, vanillaText);
                 var before = ListVersions(mcDir);
-                string url = kind == LoaderKind.Forge
-                    ? ForgeInstaller.InstallerUrl(ForgeInstaller.ForgeBase, loaderVersion, "forge")
-                    : ForgeInstaller.InstallerUrl(ForgeInstaller.NeoForgeBase, loaderVersion, "neoforge");
-
                 try
                 {
-                    await ForgeInstaller.RunInstallerAsync(javaPath, mcDir, url, log,
+                    await ForgeInstaller.RunLoaderInstallerAsync(kind, loaderVersion, javaPath, mcDir, log,
                         (p, t) => progress(72 + p * 0.2, t), ct).ConfigureAwait(false);
                 }
-                catch (Exception) when (kind == LoaderKind.NeoForge)
+                finally
                 {
-                    log("官方 maven 连不上，改用 BMCLAPI 镜像。");
-                    string mirror = ForgeInstaller.InstallerUrl(ForgeInstaller.NeoForgeBaseMirror, loaderVersion, "neoforge");
-                    await ForgeInstaller.RunInstallerAsync(javaPath, mcDir, mirror, log,
-                        (p, t) => progress(72 + p * 0.2, t), ct).ConfigureAwait(false);
+                    if (addedVanillaJson) TryDelete(vanillaJson);
                 }
 
                 var after = ListVersions(mcDir);
@@ -108,7 +214,6 @@ namespace XCraft.Core
 
                 loaderNode = Json.ParseText(File.ReadAllText(Path.Combine(targetDir, targetId + ".json")));
                 File.Copy(clientJar, Path.Combine(targetDir, targetId + ".jar"), true);
-                TryDelete(clientJar);
             }
 
             // 5. 合并成单版本 json（去掉 inheritsFrom）
@@ -117,7 +222,7 @@ namespace XCraft.Core
             File.WriteAllText(Path.Combine(targetDir, targetId + ".json"), Json.Ser.Serialize(merged));
 
             // 6. 清掉这次安装顺带生成的原版目录（本来就有的话不动）
-            if (!vanillaExisted)
+            if (!vanillaExisted && Directory.Exists(vanillaDir))
             {
                 TryDelete(vanillaDir);
                 log($"已删除中间产物原版目录（{vanillaId}），只保留模组版 {targetId}。");
@@ -195,6 +300,7 @@ namespace XCraft.Core
             try
             {
                 if (Directory.Exists(dir)) Directory.Delete(dir, true);
+                else File.Delete(dir);
             }
             catch
             {
@@ -208,7 +314,8 @@ namespace XCraft.Core
             var merged = new Dictionary<string, object>(vanilla);
             merged.Remove("inheritsFrom");
             merged["id"] = targetId;
-            merged["type"] = "release";
+            merged["xcraftBaseVersion"] = Json.GetStr(vanilla, "id");
+            merged["type"] = Json.GetStr(vanilla, "type") ?? "release";
             merged["jar"] = targetId;
 
             string mainClass = Json.GetStr(loader, "mainClass");

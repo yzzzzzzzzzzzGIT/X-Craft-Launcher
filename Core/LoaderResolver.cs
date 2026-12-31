@@ -78,8 +78,7 @@ namespace XCraft.Core
                 List<string> versions;
                 if (kind == LoaderKind.Forge)
                 {
-                    versions = ForgeInstaller.FetchAllVersions(ForgeInstaller.ForgeMetadata)
-                        .Where(v => v.StartsWith(mcVersion + "-", StringComparison.OrdinalIgnoreCase)).ToList();
+                    versions = ForgeInstaller.FetchForgeVersions(mcVersion);
                 }
                 else
                 {
@@ -120,8 +119,7 @@ namespace XCraft.Core
                         break;
 
                     case LoaderKind.Forge:
-                        list.AddRange(ForgeInstaller.FetchAllVersions(ForgeInstaller.ForgeMetadata)
-                            .Where(v => v.StartsWith(mcVersion + "-", StringComparison.OrdinalIgnoreCase)));
+                        list.AddRange(ForgeInstaller.FetchForgeVersions(mcVersion));
                         break;
 
                     case LoaderKind.NeoForge:
@@ -152,20 +150,8 @@ namespace XCraft.Core
             if (string.IsNullOrEmpty(javaPath) || !File.Exists(javaPath))
                 throw new InvalidOperationException("装 Forge/NeoForge 需要 Java，先去设置页指定。");
 
-            string url = kind == LoaderKind.Forge
-                ? ForgeInstaller.InstallerUrl(ForgeInstaller.ForgeBase, loaderVersion, "forge")
-                : ForgeInstaller.InstallerUrl(ForgeInstaller.NeoForgeBase, loaderVersion, "neoforge");
-
-            try
-            {
-                await ForgeInstaller.RunInstallerAsync(javaPath, mcDir, url, log, progress, ct).ConfigureAwait(false);
-            }
-            catch (Exception) when (kind == LoaderKind.NeoForge)
-            {
-                log("官方 maven 连不上，改用 BMCLAPI 镜像。");
-                string mirror = ForgeInstaller.InstallerUrl(ForgeInstaller.NeoForgeBaseMirror, loaderVersion, "neoforge");
-                await ForgeInstaller.RunInstallerAsync(javaPath, mcDir, mirror, log, progress, ct).ConfigureAwait(false);
-            }
+            await ForgeInstaller.RunLoaderInstallerAsync(kind, loaderVersion, javaPath, mcDir, log, progress, ct)
+                .ConfigureAwait(false);
             return loaderVersion;
         }
     }

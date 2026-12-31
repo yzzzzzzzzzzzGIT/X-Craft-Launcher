@@ -105,7 +105,7 @@ namespace XCraft.Core
                 ModrinthBySha1 = hashes => Modrinth.VersionsByHashes(hashes),
                 CurseForgeByFingerprint = hashes =>
                 {
-                    if (string.IsNullOrEmpty(cfApiKey)) return new Dictionary<uint, CurseForgeMatch>();
+                    if (!CurseForge.CanAccess(cfApiKey)) return new Dictionary<uint, CurseForgeMatch>();
                     return CurseForge.LookupFingerprints(cfApiKey, hashes);
                 }
             };
@@ -201,9 +201,9 @@ namespace XCraft.Core
                 {
                     WriteOverrides(zip, instanceDir, options, mods, result);
                     if (format == PackFormat.Mrpack)
-                        WriteText(zip, ModrinthIndex, BuildModrinthIndex(versionId, gameVersion, result, mods), result);
+                        WriteText(zip, ModrinthIndex, BuildModrinthIndex(versionId, gameVersion, result, mods, options), result);
                     else
-                        WriteText(zip, CurseManifest, BuildCurseManifest(versionId, gameVersion, result, mods), result);
+                        WriteText(zip, CurseManifest, BuildCurseManifest(versionId, gameVersion, result, mods, options), result);
                 }
             }
 
@@ -284,14 +284,14 @@ namespace XCraft.Core
         }
 
         public static string BuildModrinthIndex(string versionId, string gameVersion, PackExportResult result,
-            IList<PackFileLink> mods)
+            IList<PackFileLink> mods, ExportOptions options = null)
         {
             var sb = new StringBuilder();
             sb.Append("{\n");
             sb.Append("  \"game\": \"minecraft\",\n");
             sb.Append("  \"formatVersion\": 1,\n");
-            sb.Append("  \"versionId\": ").Append(Quote(versionId)).Append(",\n");
-            sb.Append("  \"name\": ").Append(Quote(versionId)).Append(",\n");
+            sb.Append("  \"versionId\": ").Append(Quote(string.IsNullOrWhiteSpace(options?.PackVersion) ? versionId : options.PackVersion)).Append(",\n");
+            sb.Append("  \"name\": ").Append(Quote(string.IsNullOrWhiteSpace(options?.PackName) ? versionId : options.PackName)).Append(",\n");
             sb.Append("  \"summary\": ").Append(Quote("由 X Craft Launcher 导出的 " + versionId)).Append(",\n");
 
             sb.Append("  \"files\": [");
@@ -322,7 +322,7 @@ namespace XCraft.Core
         }
 
         public static string BuildCurseManifest(string versionId, string gameVersion, PackExportResult result,
-            IList<PackFileLink> mods)
+            IList<PackFileLink> mods, ExportOptions options = null)
         {
             var sb = new StringBuilder();
             sb.Append("{\n");
@@ -336,8 +336,8 @@ namespace XCraft.Core
             sb.Append("  },\n");
             sb.Append("  \"manifestType\": \"minecraftModpack\",\n");
             sb.Append("  \"manifestVersion\": 1,\n");
-            sb.Append("  \"name\": ").Append(Quote(versionId)).Append(",\n");
-            sb.Append("  \"version\": \"1.0.0\",\n");
+            sb.Append("  \"name\": ").Append(Quote(string.IsNullOrWhiteSpace(options?.PackName) ? versionId : options.PackName)).Append(",\n");
+            sb.Append("  \"version\": ").Append(Quote(string.IsNullOrWhiteSpace(options?.PackVersion) ? "1.0.0" : options.PackVersion)).Append(",\n");
             sb.Append("  \"author\": \"XCraftLauncher\",\n");
             sb.Append("  \"overrides\": ").Append(Quote(Overrides)).Append(",\n");
             sb.Append("  \"files\": [");

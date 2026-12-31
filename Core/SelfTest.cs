@@ -37,6 +37,7 @@ namespace XCraft.Core
                 TestPlainClientZip(root);
                 TestDependencies();
                 TestIntegrityAndClasspath(root);
+                TestGameDirectoryCreation(root);
                 TestModScan(root);
                 TestExport(root);
                 TestCrash(root);
@@ -51,6 +52,12 @@ namespace XCraft.Core
                 TestOptiFine(root);
                 TestTaskProgress();
                 TestResourceMerge();
+                TestResourcePaging();
+                TestInstanceResources(root);
+                TestLoaderReplacementCommit(root);
+                TestAccountSkinCache();
+                TestCapeRequests();
+                TestConfigMigration(root);
                 TestResourceListFormat();
                 TestCategoryRules();
                 TestModCombinationFilter();
@@ -241,6 +248,27 @@ namespace XCraft.Core
                 "隔离开 → versions/<id>/mods");
         }
 
+        private static void TestGameDirectoryCreation(string root)
+        {
+            string primary = Path.Combine(root, "portable", ".minecraft");
+            string backup = Path.Combine(root, "fallback", ".minecraft");
+            var config = Json.Ser.Deserialize<Config>("{}");
+            config.MigrateGameDirs(primary, backup);
+            Ok("启动默认不创建 .minecraft",
+                !Directory.Exists(primary) && !Directory.Exists(backup) && config.GameDir == primary,
+                "安装时仍可选主目录");
+
+            config.CreateLauncherGameDirOnStartup = true;
+            config.MigrateGameDirs(primary, backup);
+            Ok("开启时创建主目录", Directory.Exists(primary) && !Directory.Exists(backup), "仅主目录");
+
+            string local = Path.Combine(primary, "local.txt");
+            File.WriteAllText(local, "test");
+            config.CreateLauncherGameDirOnStartup = false;
+            config.MigrateGameDirs(primary, backup);
+            Ok("关闭时保留已有主目录", File.Exists(local), "保留本地文件");
+        }
+
         private static void TestIntegrityAndClasspath(string root)
         {
             string mc = Path.Combine(root, "mc");
@@ -305,6 +333,16 @@ namespace XCraft.Core
             Ok("classpath 拼装", hasLibA, "命令行含 lib-a-1.0.jar");
             Ok("主类进参数", hasMain, "net.minecraft.client.main.Main");
             Ok("版本隔离 gameDir", isolated, plan.WorkDir);
+
+            string optionsPath = Path.Combine(plan.WorkDir, "options.txt");
+            Launcher.PrepareFirstLaunchOptions(plan);
+            var firstOptions = File.ReadAllLines(optionsPath);
+            Ok("首次启动选项", firstOptions.Contains("lang:zh_cn") && firstOptions.Contains("onboardAccessibility:false"),
+                "简体中文，直接进入主菜单");
+            string customOptions = "lang:ja_jp\nonboardAccessibility:true\n";
+            File.WriteAllText(optionsPath, customOptions);
+            Launcher.PrepareFirstLaunchOptions(plan);
+            Ok("保留已有游戏选项", File.ReadAllText(optionsPath) == customOptions, "未覆盖玩家设置");
 
             LaunchPlan autoPlan = Launcher.Build(cfg, version, fakeJava, null, m => { }, 6144, 21, true);
             Ok("自动内存进命令行",
@@ -1272,6 +1310,25 @@ namespace XCraft.Core
             Mirror.ActiveBase = Mirror.BmclapiBase;
             SourceBench.Invalidate();
             Ok("清缓存后没结果", SourceBench.Last == null, "null");
+
+            // mod 镜像改写：forgecdn / cdn.modrinth.com 换域名，其它一律不动
+            Mirror.UseModMirror = true;
+            const string cfJar = "https://edge.forgecdn.net/files/1234/567/mod.jar";
+            Ok("forgecdn 换镜像", Mirror.ModUrl(cfJar) == "https://mod.mcimirror.top/files/1234/567/mod.jar",
+                Mirror.ModUrl(cfJar));
+            const string mfJar = "https://mediafilez.forgecdn.net/files/1/2/b.jar";
+            Ok("mediafilez 换镜像", Mirror.ModUrl(mfJar).StartsWith("https://mod.mcimirror.top/files/", StringComparison.Ordinal),
+                Mirror.ModUrl(mfJar));
+            const string mrJar = "https://cdn.modrinth.com/data/proj/versions/ver/a.jar";
+            Ok("modrinth CDN 换镜像", Mirror.ModUrl(mrJar) == "https://mod.mcimirror.top/data/proj/versions/ver/a.jar",
+                Mirror.ModUrl(mrJar));
+            const string bmcl = "https://bmclapi2.bangbang93.com/mc/game/version_manifest_v2.json";
+            Ok("非 mod 地址不动", Mirror.ModUrl(bmcl) == bmcl, Mirror.ModUrl(bmcl));
+            Mirror.UseModMirror = false;
+            Ok("关镜像后走官方", Mirror.ModUrl(cfJar) == cfJar && Mirror.CfApi == Mirror.CfApiOfficial,
+                Mirror.CfApi);
+            Mirror.UseModMirror = true;
+            Ok("开镜像后走镜像", Mirror.CfApi == Mirror.CfApiMirror, Mirror.CfApi);
         }
 
         // ------------------------------------------------------------ 项目详情
@@ -1410,10 +1467,15 @@ namespace XCraft.Core
             var info3 = OptiFine.Inspect(notOptiFine);
             Ok("jar 识别：非 OptiFine", !info3.IsOptiFine && info3.Error != null, info3.Error);
 
+            Ok("OptiFine 匹配带游戏版本前缀的 Forge 坐标",
+                OptiFine.FitsForge(new OptiFineVersion { McVersion = "1.20.1", ForgeRequirement = "47.2.20" },
+                    "1.20.1-47.2.20") &&
+                !OptiFine.FitsForge(new OptiFineVersion { ForgeUnsupported = true }, "1.20.1-47.2.20"),
+                "完整 Forge 坐标匹配，N/A 排除");
             Ok("Forge 要求：空就是都行", OptiFine.FitsForge(new OptiFineVersion(), "40.1.0"), "true");
             Ok("Forge 要求：大版本匹配",
-                OptiFine.FitsForge(new OptiFineVersion { ForgeRequirement = "36" }, "36.2.34") &&
-                !OptiFine.FitsForge(new OptiFineVersion { ForgeRequirement = "36" }, "40.1.0"), "36 比对 revision");
+                OptiFine.FitsForge(new OptiFineVersion { ForgeRequirement = "34" }, "36.2.34") &&
+                !OptiFine.FitsForge(new OptiFineVersion { ForgeRequirement = "34" }, "40.1.0"), "34 比对 revision");
             Ok("Forge 要求：完整版本匹配",
                 OptiFine.FitsForge(new OptiFineVersion { ForgeRequirement = "21.1.80" }, "21.1.80") &&
                 !OptiFine.FitsForge(new OptiFineVersion { ForgeRequirement = "21.1.80" }, "21.1.81"), "全串比");
@@ -1495,19 +1557,19 @@ namespace XCraft.Core
                 300000000L, 12, new[] { "1.19", "1.20.1", "1.21.2" }, new[] { "fabric", "forge" });
             var curseJei = MakeEntry(ResourceCatalog.SourceCurseForge, "238222", "JEI", "mezz", "mod",
                 500000000L, 8, new[] { "1.20.1" }, new[] { "forge" });
-            var rows = ResourceCatalog.Merge(new[] { curseJei, modrinthJei });
+            var rows = ResourceCatalog.Merge(new[] { modrinthJei, curseJei });
             Ok("同名资源合并成一条", rows.Count == 1 && rows[0].Entries.Count == 2,
                 rows.Count + " 行 / " + (rows.Count > 0 ? rows[0].Entries.Count : 0) + " 个来源");
-            Ok("合并取版本最全的做主展示", rows.Count == 1 && rows[0].Primary.Source == ResourceCatalog.SourceModrinth,
-                rows.Count > 0 ? rows[0].Primary.Source + " 版本数 " + rows[0].Primary.VersionCount : "无");
+            Ok("合并优先取下载量最高的做主展示", rows.Count == 1 && rows[0].Primary == curseJei,
+                rows.Count > 0 ? rows[0].Primary.Source + " " + rows[0].Primary.DownloadsText : "无");
 
             var a = MakeEntry(ResourceCatalog.SourceModrinth, "sodium", "Sodium", "jellysquid", "mod",
                 1000000L, 5, new[] { "1.21" }, new[] { "fabric" });
             var b = MakeEntry(ResourceCatalog.SourceCurseForge, "394468", "Sodium", "jellysquid", "mod",
-                10000000L, 5, new[] { "1.21" }, new[] { "fabric" });
+                1000000L, 8, new[] { "1.21" }, new[] { "fabric" });
             var same = ResourceCatalog.Merge(new[] { a, b });
-            Ok("版本数相同取热度更高的", same.Count == 1 && same[0].Primary.Source == ResourceCatalog.SourceCurseForge,
-                same.Count > 0 ? same[0].Primary.Source + " " + same[0].Primary.DownloadsText : "无");
+            Ok("下载量相同优先取版本数更多的来源", same.Count == 1 && same[0].Primary == b,
+                same.Count > 0 ? same[0].Primary.Source + " 版本数 " + same[0].Primary.VersionCount : "无");
 
             var unofficial = MakeEntry(ResourceCatalog.SourceCurseForge, "999", "Applied Energistics 2 Unofficial",
                 "someone-else", "mod", 1000L, 3, new[] { "1.20.1" }, new[] { "forge" });
@@ -1601,6 +1663,163 @@ namespace XCraft.Core
             Ok("只看 Modrinth 时两行都在且主展示是 Modrinth",
                 mrOnly.Count == 2 && mrOnly.All(r => r.Primary.Source == ResourceCatalog.SourceModrinth),
                 mrOnly.Count + " 行");
+        }
+
+        private static void TestResourcePaging()
+        {
+            var modrinth = Modrinth.ParseSearchPage(
+                "{\"total_hits\":27,\"hits\":[{\"project_id\":\"one\",\"slug\":\"sodium\",\"title\":\"Sodium\",\"icon_url\":\"https://example.org/one.png\"}]}",
+                24, 24);
+            Ok("Modrinth 分页按实际结果推进", modrinth.NextOffset == 25 &&
+                modrinth.Items.Single().DisplayName.StartsWith("钠", StringComparison.Ordinal) &&
+                modrinth.Items.Single().IconUrl == "https://example.org/one.png", "24 → 25");
+            var last = Modrinth.ParseSearchPage("{\"total_hits\":24,\"hits\":[]}", 24, 24);
+            Ok("Modrinth 空页停止翻页", last.NextOffset == null, "无下一页");
+
+            var curse = CurseForge.ParseSearchPage(
+                "{\"pagination\":{\"totalCount\":10500},\"data\":[{\"id\":1,\"slug\":\"jei\",\"name\":\"Just Enough Items\",\"logo\":{\"thumbnailUrl\":\"https://example.org/thumb.png\"}}]}",
+                9999, 1);
+            Ok("CurseForge 读取图标和中文名并遵守搜索上限", curse.NextOffset == null &&
+                curse.Items.Single().DisplayName.Contains("物品管理器") &&
+                curse.Items.Single().IconUrl == "https://example.org/thumb.png", "10000 条搜索上限");
+        }
+
+        private static void TestInstanceResources(string root)
+        {
+            string instance = Path.Combine(root, "local-packs");
+            string worldDir = Path.Combine(instance, "saves", "示例世界");
+            Directory.CreateDirectory(worldDir);
+            Directory.CreateDirectory(Path.Combine(instance, "saves", "空文件夹"));
+            System.IO.File.WriteAllText(Path.Combine(worldDir, "level.dat"), "");
+            var worlds = InstanceResources.Worlds(instance);
+            string target = InstanceResources.DirectoryFor(instance, "datapack", worlds.Single());
+            Ok("只列出有效世界，数据包目录属于选中世界", target == Path.Combine(worldDir, "datapacks"), target);
+
+            string source = Path.Combine(instance, "example.zip");
+            using (var zip = ZipFile.Open(source, ZipArchiveMode.Create))
+                zip.CreateEntry("pack.mcmeta");
+            InstanceResources.ImportZip(source, target, "datapack");
+            bool duplicateRejected = false;
+            try { InstanceResources.ImportZip(source, target, "datapack"); }
+            catch (IOException) { duplicateRejected = true; }
+            Ok("本地包导入后可见且不会覆盖同名文件", duplicateRejected &&
+                InstanceResources.List(target, "datapack").Single().Name == "example.zip" &&
+                Directory.GetFiles(target).Length == 1, "示例世界/datapacks/example.zip");
+
+            var pack = InstanceResources.List(target, "datapack").Single();
+            InstanceResources.SetEnabled(target, pack, false);
+            var disabled = InstanceResources.List(target, "datapack").Single();
+            Ok("禁用数据包后仍可管理，且不在游戏扫描的目录层级", !disabled.Enabled && File.Exists(disabled.Path)
+                && !File.Exists(pack.Path), disabled.Path);
+            InstanceResources.SetEnabled(target, disabled, true);
+            Ok("重新启用数据包恢复原路径", InstanceResources.List(target, "datapack").Single().Enabled
+                && File.Exists(pack.Path), pack.Path);
+
+            string mod = Path.Combine(root, "local-mod.jar");
+            using (var zip = ZipFile.Open(mod, ZipArchiveMode.Create))
+                zip.CreateEntry("fabric.mod.json");
+            InstanceResources.ImportMod(mod, instance);
+            bool modDuplicateRejected = false;
+            try { InstanceResources.ImportMod(mod, instance); }
+            catch (IOException) { modDuplicateRejected = true; }
+            string installedMod = Path.Combine(instance, "mods", "local-mod.jar");
+            Ok("本地 JAR 安装到选中实例并保留原文件", modDuplicateRejected && File.Exists(mod)
+                && File.ReadAllBytes(mod).SequenceEqual(File.ReadAllBytes(installedMod)), installedMod);
+
+            string resourceDirectory = InstanceResources.DirectoryFor(instance, "resourcepack", null);
+            InstanceResources.ImportZip(source, resourceDirectory, "resourcepack");
+            Ok("本地 ZIP 安装到实例资源包目录", File.Exists(Path.Combine(resourceDirectory, "example.zip")),
+                resourceDirectory);
+
+            string existing = Path.Combine(resourceDirectory, "pack.mcmeta");
+            File.WriteAllText(existing, "existing");
+            bool existingClientFilesProtected = false;
+            try { ModpackInstaller.ExtractAll(source, resourceDirectory, CancellationToken.None, null, overwrite: false); }
+            catch (IOException) { existingClientFilesProtected = true; }
+            Ok("本地客户端 ZIP 不覆盖现有文件", existingClientFilesProtected &&
+                File.ReadAllText(existing) == "existing", resourceDirectory);
+        }
+
+        private static void TestLoaderReplacementCommit(string root)
+        {
+            string directory = Path.Combine(root, "loader-replace");
+            Directory.CreateDirectory(directory);
+            string json = Path.Combine(directory, "instance.json");
+            string jar = Path.Combine(directory, "instance.jar");
+            string stagedJson = Path.Combine(directory, "staged.json");
+            string stagedJar = Path.Combine(directory, "staged.jar");
+            string options = Path.Combine(directory, "options.txt");
+            File.WriteAllText(jar, "existing jar");
+            File.WriteAllText(options, "instance data");
+            File.WriteAllText(stagedJar, "new jar");
+            bool rolledBack = false;
+            try { MergedInstaller.CommitReplacement(stagedJson, stagedJar, json, jar); }
+            catch (IOException) { rolledBack = File.ReadAllText(jar) == "existing jar"; }
+            Ok("替换加载器的元数据提交失败时恢复原 JAR", rolledBack, jar);
+
+            File.WriteAllText(json, "existing metadata");
+            File.WriteAllText(stagedJson, "new metadata");
+            File.WriteAllText(stagedJar, "new jar");
+            MergedInstaller.CommitReplacement(stagedJson, stagedJar, json, jar);
+            Ok("替换加载器只更新启动文件", File.ReadAllText(json) == "new metadata" &&
+                File.ReadAllText(jar) == "new jar" && File.ReadAllText(options) == "instance data", directory);
+        }
+
+        private static void TestAccountSkinCache()
+        {
+            var uri = new Uri("pack://application:,,,/Assets/Skins/alex.png");
+            using (var source = System.Windows.Application.GetResourceStream(uri).Stream)
+            using (var png = new MemoryStream())
+            {
+                source.CopyTo(png);
+                byte[] sourcePng = png.ToArray();
+                var account = new Account
+                {
+                    Type = AccountType.Microsoft,
+                    ProfileSkinPng = Convert.ToBase64String(sourcePng),
+                    ProfileSkinSlim = true
+                };
+                var config = new Config { Accounts = new List<Account> { account } };
+                var loaded = Json.Ser.Deserialize<Config>(Json.Ser.Serialize(config));
+                var preview = AccountAvatarLoader.CachedProfile(loaded.Accounts.Single());
+                Ok("账户皮肤随配置保存并能离线读取", preview?.Slim == true && preview.Head.PixelWidth == 64, "PNG");
+                int textureWidth = sourcePng[18] * 256 + sourcePng[19];
+                Ok("全身预览保留原纹理像素且可导出原 PNG", preview != null &&
+                    preview.Texture.PixelWidth == textureWidth && preview.Texture.PixelHeight == textureWidth &&
+                    preview.Texture.IsFrozen &&
+                    preview.Png.SequenceEqual(sourcePng), "PNG");
+            }
+        }
+
+        private static void TestCapeRequests()
+        {
+            var id = Guid.NewGuid();
+            using (var equip = MicrosoftAuth.CreateCapeRequest("test-token", id))
+            using (var hide = MicrosoftAuth.CreateCapeRequest("test-token", null))
+            {
+                var body = Json.ParseText(equip.Content.ReadAsStringAsync().GetAwaiter().GetResult());
+                Ok("正版披风佩戴和隐藏请求", equip.Method == System.Net.Http.HttpMethod.Put &&
+                    hide.Method == System.Net.Http.HttpMethod.Delete &&
+                    equip.RequestUri == hide.RequestUri && equip.RequestUri.AbsolutePath == "/minecraft/profile/capes/active" &&
+                    equip.Headers.Authorization.Scheme == "Bearer" && Json.GetStr(body, "capeId") == id.ToString() &&
+                    hide.Content == null, "Minecraft Services");
+            }
+        }
+
+        private static void TestConfigMigration(string root)
+        {
+            string directory = Path.Combine(root, "config-migration");
+            Directory.CreateDirectory(directory);
+            string legacy = Path.Combine(directory, "legacy.json");
+            string migrated = Path.Combine(directory, "local", "config.json");
+            File.WriteAllText(legacy, "previous");
+            Config.MoveLegacyFile(legacy, migrated);
+            Ok("旧配置迁移并移除原文件", !File.Exists(legacy) && File.ReadAllText(migrated) == "previous", migrated);
+            File.WriteAllText(legacy, "older");
+            Config.MoveLegacyFile(legacy, migrated);
+            Ok("迁移保留 AppData 中的现有配置", File.ReadAllText(migrated) == "previous" && File.Exists(legacy) &&
+                Config.DataDirectory == Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+                    "X Craft Launcher"), Config.DataDirectory);
         }
 
         private static void TestZhNames()

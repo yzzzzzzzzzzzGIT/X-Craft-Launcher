@@ -22,6 +22,7 @@ namespace XCraft.Core
 
     public class CrashAnalysis
     {
+        internal string AiExcerpt { get; set; } = "";
         public bool HasSource { get; set; }
         public readonly List<string> Sources = new List<string>();
         public readonly List<CrashFinding> Findings = new List<CrashFinding>();
@@ -115,7 +116,16 @@ namespace XCraft.Core
 
             analysis.HasSource = crashText != null || logText != null || hsText != null;
             Fill(analysis, crashText, logText, hsText);
+            analysis.AiExcerpt = Excerpt(crashText, 6500) + "\n" + Excerpt(logText, 8500, true)
+                + "\n" + Excerpt(hsText, 3200);
             return analysis;
+        }
+
+        private static string Excerpt(string text, int count, bool takeTail = false)
+        {
+            if (string.IsNullOrEmpty(text)) return "";
+            if (text.Length <= count) return text;
+            return takeTail ? text.Substring(text.Length - count) : text.Substring(0, count);
         }
 
         public static CrashAnalysis AnalyzeText(string crashText, string logText, string hsText)

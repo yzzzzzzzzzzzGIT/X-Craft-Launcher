@@ -106,6 +106,30 @@ namespace XCraft.Core
                         AppLog.Warn("中文映射表读取失败：" + path + " · " + ex.Message);
                     }
                 }
+                // Keep external overrides, but a single-file release must be complete.
+                try
+                {
+                    using (var source = typeof(ZhNames).Assembly.GetManifestResourceStream("XCraft.Data.zh-names.json"))
+                    {
+                        if (source != null)
+                        {
+                            using (var reader = new StreamReader(source))
+                            {
+                                var parsed = Parse(reader.ReadToEnd());
+                                if (parsed.Count > 0)
+                                {
+                                    _map = parsed;
+                                    _loadedFrom = "(内置资源)";
+                                    return;
+                                }
+                            }
+                        }
+                    }
+                }
+                catch (Exception ex)
+                {
+                    AppLog.Warn("内置中文映射表读取失败：" + ex.Message);
+                }
                 _loadedFrom = "(未找到，回落英文)";
             }
         }
@@ -180,6 +204,20 @@ namespace XCraft.Core
             if (!string.IsNullOrEmpty(zh)) return zh;
             if (!string.IsNullOrEmpty(englishName)) return englishName;
             return slug ?? "未知项目";
+        }
+
+        // 已收录的中文全名可以直接用于搜索，远端仍收到项目的通用标识。
+        public static string SearchTerm(string text)
+        {
+            if (string.IsNullOrEmpty(text)) return text;
+            EnsureLoaded();
+            foreach (var pair in _map)
+            {
+                if (string.Equals(pair.Value.NameZh, text, StringComparison.OrdinalIgnoreCase) ||
+                    pair.Value.NameZh.StartsWith(text + "（", StringComparison.OrdinalIgnoreCase))
+                    return pair.Key.Replace('-', ' ');
+            }
+            return text;
         }
     }
 }

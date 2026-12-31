@@ -9,6 +9,8 @@ namespace XCraft.Core
 {
     public class ExportOptions
     {
+        public string PackName;
+        public string PackVersion;
         public bool IncludeMods = true;
         public bool IncludeConfig = true;
         public bool IncludeSaves;
@@ -175,35 +177,7 @@ namespace XCraft.Core
                 string inherits = Json.GetStr(node, "inheritsFrom");
                 if (!string.IsNullOrEmpty(inherits)) gameVersion = inherits;
 
-                var libs = Json.GetArr(node, "libraries");
-                if (libs != null)
-                {
-                    foreach (object raw in libs)
-                    {
-                        string name = Json.GetStr(Json.Obj(raw), "name") ?? "";
-                        if (name.IndexOf("fabric-loader", StringComparison.OrdinalIgnoreCase) >= 0)
-                        {
-                            loaderVersion = name.Split(':').LastOrDefault();
-                            return "Fabric";
-                        }
-                        if (name.IndexOf("quilt-loader", StringComparison.OrdinalIgnoreCase) >= 0)
-                        {
-                            loaderVersion = name.Split(':').LastOrDefault();
-                            return "Quilt";
-                        }
-                        if (name.IndexOf("neoforge", StringComparison.OrdinalIgnoreCase) >= 0)
-                        {
-                            loaderVersion = name.Split(':').LastOrDefault();
-                            return "NeoForge";
-                        }
-                        if (name.IndexOf("net.minecraftforge:forge", StringComparison.OrdinalIgnoreCase) >= 0 ||
-                            name.IndexOf("net.minecraftforge:fmlloader", StringComparison.OrdinalIgnoreCase) >= 0)
-                        {
-                            loaderVersion = name.Split(':').LastOrDefault();
-                            return "Forge";
-                        }
-                    }
-                }
+                return GameVersion.FindLoader(node, out loaderVersion);
             }
             catch
             {
@@ -223,12 +197,14 @@ namespace XCraft.Core
             sb.Append("  \"launcher\": \"XCraftLauncher\",\n");
             sb.Append("  \"formatVersion\": 1,\n");
             sb.Append("  \"versionId\": ").Append(Quote(versionId)).Append(",\n");
+            sb.Append("  \"name\": ").Append(Quote(string.IsNullOrWhiteSpace(options.PackName) ? versionId : options.PackName)).Append(",\n");
+            sb.Append("  \"packVersion\": ").Append(Quote(string.IsNullOrWhiteSpace(options.PackVersion) ? "1.0.0" : options.PackVersion)).Append(",\n");
             sb.Append("  \"gameVersion\": ").Append(Quote(gameVersion ?? versionId)).Append(",\n");
             sb.Append("  \"loader\": ").Append(Quote(loader ?? "vanilla")).Append(",\n");
             sb.Append("  \"loaderVersion\": ").Append(Quote(loaderVersion)).Append(",\n");
             sb.Append("  \"exportedAt\": ").Append(Quote(DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss"))).Append(",\n");
             sb.Append("  \"includes\": ").Append(Quote(options.Text)).Append(",\n");
-            sb.Append("  \"modCount\": ").Append(CountMods(instanceDir)).Append(",\n");
+            sb.Append("  \"modCount\": ").Append(options.IncludeMods ? CountMods(instanceDir) : 0).Append(",\n");
             sb.Append("  \"files\": ").Append(result.EntryCount + 1).Append('\n');
             sb.Append("}\n");
             return sb.ToString();
@@ -249,8 +225,7 @@ namespace XCraft.Core
 
         private static string Quote(string value)
         {
-            if (value == null) return "null";
-            return "\"" + value.Replace("\\", "\\\\").Replace("\"", "\\\"") + "\"";
+            return Json.Ser.Serialize(value);
         }
 
         private static void AddDir(ZipArchive zip, string dir, string entryPrefix, ExportResult result,

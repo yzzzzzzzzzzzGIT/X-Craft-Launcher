@@ -106,9 +106,9 @@ namespace XCraft.Core
         }
 
         /// <summary>只算不写：主页在还没启动过时用它显示预计值。</summary>
-        public static MemoryPlan Preview(Config cfg, int freeMb, int totalMb)
+        public static MemoryPlan Preview(Config cfg, int freeMb, int totalMb, string instanceTier = null)
         {
-            var tier = Parse(cfg == null ? null : cfg.MemoryTierName);
+            var tier = Parse(instanceTier ?? cfg?.MemoryTierName);
             bool floored;
             var plan = new MemoryPlan
             {
