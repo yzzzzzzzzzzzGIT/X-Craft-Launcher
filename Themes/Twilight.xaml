@@ -38,4 +38,5 @@
         <GradientStop Color="#00150C38" Offset="0.64" />
     </LinearGradientBrush>
     <ImageBrush x:Key="PanoramaBrush" ImageSource="/Assets/Twilight.png" Stretch="UniformToFill" AlignmentY="Top" />
+    <ImageBrush x:Key="LaunchBackdrop" ImageSource="/Assets/LaunchSquare.jpg" Stretch="UniformToFill" />
 </ResourceDictionary>

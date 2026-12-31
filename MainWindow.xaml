@@ -21,12 +21,46 @@
                 <BitmapImage DecodePixelWidth="540" UriSource="/Assets/Coast.png" />
             </ImageBrush.ImageSource>
         </ImageBrush>
-        <ImageBrush x:Key="LaunchBackdrop" ImageSource="/Assets/LaunchSquare.jpg" Stretch="UniformToFill" />
         <LinearGradientBrush x:Key="LaunchBottomShade" StartPoint="0,0.30" EndPoint="0,1">
             <GradientStop Color="#00111223" Offset="0" />
             <GradientStop Color="#47111223" Offset="0.45" />
             <GradientStop Color="#CF111223" Offset="1" />
         </LinearGradientBrush>
+        <ControlTemplate x:Key="GlassThemePreview" TargetType="Control">
+            <Grid Height="108" IsHitTestVisible="False">
+                <Border x:Name="Art" CornerRadius="12" Background="{TemplateBinding Background}" />
+                <Grid Width="124" Height="38" VerticalAlignment="Bottom" Margin="0,0,0,10">
+                    <ui:LiquidLens Source="{Binding ElementName=Art}" Tint="{TemplateBinding ui:LiquidLens.Tint}" />
+                    <UniformGrid Rows="1" Margin="5,0">
+                        <Path Style="{StaticResource Glyph}" Data="{StaticResource HomeIcon}" />
+                        <Path Style="{StaticResource Glyph}" Data="{StaticResource CubeIcon}" />
+                        <Path Style="{StaticResource Glyph}" Data="{StaticResource CloudIcon}" />
+                    </UniformGrid>
+                </Grid>
+            </Grid>
+        </ControlTemplate>
+        <ControlTemplate x:Key="GlassButtonTemplate" TargetType="Button">
+            <Grid Background="Transparent">
+                <ui:LiquidLens Source="{TemplateBinding ui:LiquidLens.Source}" Tint="{TemplateBinding ui:LiquidLens.Tint}"
+                               Pressed="{TemplateBinding IsPressed}" />
+                <Border x:Name="Hover" CornerRadius="50" Background="#0DFFFFFF" Opacity="0" />
+                <ContentPresenter x:Name="Presenter" Margin="{TemplateBinding Padding}"
+                                  HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}"
+                                  VerticalAlignment="{TemplateBinding VerticalContentAlignment}" />
+            </Grid>
+            <ControlTemplate.Triggers>
+                <Trigger Property="IsMouseOver" Value="True">
+                    <Setter TargetName="Hover" Property="ui:Motion.Fade" Value="1" />
+                </Trigger>
+                <Trigger Property="IsPressed" Value="True">
+                    <Setter TargetName="Hover" Property="Background" Value="#34080921" />
+                    <Setter TargetName="Presenter" Property="ui:Motion.Pressed" Value="True" />
+                </Trigger>
+                <Trigger Property="IsEnabled" Value="False">
+                    <Setter Property="Opacity" Value="0.5" />
+                </Trigger>
+            </ControlTemplate.Triggers>
+        </ControlTemplate>
         <Style x:Key="GameDirectoryMenu" TargetType="ContextMenu">
             <Setter Property="OverridesDefaultStyle" Value="True" />
             <Setter Property="Foreground" Value="{DynamicResource TextBrush}" />
@@ -106,13 +140,16 @@
             </Grid.ColumnDefinitions>
 
             <Grid Grid.ColumnSpan="2" IsHitTestVisible="False" ClipToBounds="True">
+                <!-- 毛玻璃滤镜放在外层，液态控件始终从内层取得未经模糊的图片或视频。 -->
                 <Grid x:Name="BackdropFrost">
-                    <Grid x:Name="BackdropMedia" ClipToBounds="True" SizeChanged="BackdropMedia_SizeChanged">
-                        <Border x:Name="BackdropArtwork" Visibility="Collapsed" Background="{DynamicResource PanoramaBrush}" />
+                    <Grid x:Name="BackdropDiffusion" SizeChanged="BackdropDiffusion_SizeChanged">
+                        <Grid x:Name="BackdropMedia" ClipToBounds="True" Background="{DynamicResource BgBrush}">
+                            <Border x:Name="BackdropArtwork" Visibility="Collapsed" Background="{DynamicResource PanoramaBrush}" />
+                        </Grid>
                     </Grid>
                 </Grid>
                 <Border x:Name="BackdropThemeLayer" />
-                <Border x:Name="BackdropGlassTint" Visibility="Collapsed">
+                <Border Visibility="{DynamicResource GlassVisibility}">
                     <Border.Background>
                         <RadialGradientBrush Center="0.22,0.24" GradientOrigin="0.22,0.24" RadiusX="0.82" RadiusY="0.9">
                             <GradientStop Color="#20FFFFFF" Offset="0" />
@@ -123,7 +160,7 @@
             </Grid>
 
             <!-- 侧栏在页面切换时保持静止，账户菜单贴近当前玩家。 -->
-            <Border Background="{DynamicResource SidebarBrush}" BorderBrush="{DynamicResource LineBrush}" BorderThickness="0,0,1,0">
+            <Border x:Name="SidebarFrame" Background="{DynamicResource SidebarBrush}" BorderBrush="{DynamicResource LineBrush}" BorderThickness="0,0,1,0">
                 <DockPanel>
                     <Grid DockPanel.Dock="Top" Height="90" Background="Transparent" MouseLeftButtonDown="TitleBar_MouseDown">
                         <StackPanel Orientation="Horizontal" Margin="24,0,0,0" VerticalAlignment="Center">
@@ -135,92 +172,102 @@
                             </StackPanel>
                         </StackPanel>
                     </Grid>
-                    <Grid DockPanel.Dock="Bottom" Margin="14,10,14,16">
-                        <Border Height="1" Background="{DynamicResource LineBrush}" VerticalAlignment="Top" Margin="6,0" />
-                        <Button x:Name="SidebarAccountButton" Click="AccountSettings_Click" Margin="0,12,0,0" Height="70" Cursor="Hand"
-                                      Foreground="{DynamicResource TextBrush}" FocusVisualStyle="{StaticResource FocusRing}"
-                                      AutomationProperties.Name="账户" ToolTip="打开账户页">
-                            <Button.Template>
-                                <ControlTemplate TargetType="Button">
-                                    <Border x:Name="AccountSurface" Background="Transparent" CornerRadius="12" Padding="7,0">
-                                        <ContentPresenter VerticalAlignment="Center" />
-                                    </Border>
-                                    <ControlTemplate.Triggers>
-                                        <Trigger Property="IsMouseOver" Value="True">
-                                            <Setter TargetName="AccountSurface" Property="Background" Value="{DynamicResource CardHoverBrush}" />
-                                        </Trigger>
-                                        <DataTrigger Binding="{Binding Tag, RelativeSource={RelativeSource TemplatedParent}}" Value="True">
-                                            <Setter TargetName="AccountSurface" Property="Background" Value="{DynamicResource AccentTintBrush}" />
-                                        </DataTrigger>
-                                    </ControlTemplate.Triggers>
-                                </ControlTemplate>
-                            </Button.Template>
-                            <DockPanel>
-                                <Border Background="{DynamicResource ControlBrush}" Width="57" Height="57" CornerRadius="13">
-                                    <Image x:Name="AccountAvatar" Width="51" Height="51" RenderOptions.BitmapScalingMode="NearestNeighbor" />
-                                </Border>
-                                <StackPanel Margin="10,0,5,0" VerticalAlignment="Center">
-                                    <TextBlock x:Name="AccountName" Text="Steve" FontWeight="SemiBold" FontSize="14"
-                                               TextTrimming="CharacterEllipsis" />
-                                    <TextBlock x:Name="AccountTypeText" Style="{StaticResource Caption}" FontSize="11.5" Margin="0,1,0,0" />
-                                </StackPanel>
-                            </DockPanel>
-                        </Button>
+                    <Grid DockPanel.Dock="Bottom">
+                        <ui:LiquidLens Source="{Binding ElementName=BackdropMedia}" Tint="{DynamicResource GlassTint}"
+                                       Visibility="{DynamicResource GlassVisibility}" Margin="8,-4,8,9" />
+                        <DockPanel>
+                            <Grid DockPanel.Dock="Bottom" Margin="14,10,14,16">
+                                <Border Height="1" Background="{DynamicResource LineBrush}" VerticalAlignment="Top" Margin="6,0" />
+                                <Button x:Name="SidebarAccountButton" Click="AccountSettings_Click" Margin="0,12,0,0" Height="70" Cursor="Hand"
+                                        Foreground="{DynamicResource TextBrush}" FocusVisualStyle="{StaticResource FocusRing}"
+                                        AutomationProperties.Name="账户" ToolTip="打开账户页">
+                                    <Button.Template>
+                                        <ControlTemplate TargetType="Button">
+                                            <Border x:Name="AccountSurface" Background="Transparent" CornerRadius="12" Padding="7,0">
+                                                <ContentPresenter VerticalAlignment="Center" />
+                                            </Border>
+                                            <ControlTemplate.Triggers>
+                                                <Trigger Property="IsMouseOver" Value="True">
+                                                    <Setter TargetName="AccountSurface" Property="Background" Value="{DynamicResource CardHoverBrush}" />
+                                                </Trigger>
+                                                <DataTrigger Binding="{Binding Tag, RelativeSource={RelativeSource TemplatedParent}}" Value="True">
+                                                    <Setter TargetName="AccountSurface" Property="Background" Value="{DynamicResource AccentTintBrush}" />
+                                                </DataTrigger>
+                                            </ControlTemplate.Triggers>
+                                        </ControlTemplate>
+                                    </Button.Template>
+                                    <DockPanel>
+                                        <Border Background="{DynamicResource ControlBrush}" Width="57" Height="57" CornerRadius="13">
+                                            <Image x:Name="AccountAvatar" Width="51" Height="51" RenderOptions.BitmapScalingMode="NearestNeighbor" />
+                                        </Border>
+                                        <StackPanel Margin="10,0,5,0" VerticalAlignment="Center">
+                                            <TextBlock x:Name="AccountName" Text="Steve" FontWeight="SemiBold" FontSize="14"
+                                                       TextTrimming="CharacterEllipsis" />
+                                            <TextBlock x:Name="AccountTypeText" Style="{StaticResource Caption}" FontSize="11.5" Margin="0,1,0,0" />
+                                        </StackPanel>
+                                    </DockPanel>
+                                </Button>
+                            </Grid>
+                            <StackPanel>
+                                <Border Height="1" Background="{DynamicResource LineBrush}" Margin="20,0,20,8" Visibility="{DynamicResource PlainVisibility}" />
+                                <RadioButton x:Name="NavSettings" GroupName="nav" Tag="settings" Checked="Nav_Checked"
+                                             Style="{StaticResource NavButton}" AutomationProperties.Name="设置">
+                                    <DockPanel>
+                                        <Path Style="{StaticResource NavIcon}" Data="{StaticResource CogIcon}" />
+                                        <TextBlock Text="设置" VerticalAlignment="Center" />
+                                    </DockPanel>
+                                </RadioButton>
+                                <RadioButton x:Name="NavMore" GroupName="nav" Tag="more" Checked="Nav_Checked"
+                                             Style="{StaticResource NavButton}" AutomationProperties.Name="更多">
+                                    <DockPanel>
+                                        <Path Style="{StaticResource NavIcon}" Data="{StaticResource InfoIcon}" />
+                                        <TextBlock Text="更多" VerticalAlignment="Center" />
+                                    </DockPanel>
+                                </RadioButton>
+                            </StackPanel>
+                        </DockPanel>
                     </Grid>
-                    <StackPanel DockPanel.Dock="Bottom">
-                    <Border Height="1" Background="{DynamicResource LineBrush}" Margin="20,0,20,8" />
-                    <RadioButton x:Name="NavSettings" GroupName="nav" Tag="settings" Checked="Nav_Checked"
-                                 Style="{StaticResource NavButton}" AutomationProperties.Name="设置">
-                        <DockPanel>
-                            <Path Style="{StaticResource NavIcon}" Data="{StaticResource CogIcon}" />
-                            <TextBlock Text="设置" VerticalAlignment="Center" />
-                        </DockPanel>
-                    </RadioButton>
-                    <RadioButton x:Name="NavMore" GroupName="nav" Tag="more" Checked="Nav_Checked"
-                                 Style="{StaticResource NavButton}" AutomationProperties.Name="更多">
-                        <DockPanel>
-                            <Path Style="{StaticResource NavIcon}" Data="{StaticResource InfoIcon}" />
-                            <TextBlock Text="更多" VerticalAlignment="Center" />
-                        </DockPanel>
-                    </RadioButton>
-                    </StackPanel>
-                    <StackPanel>
-                    <RadioButton x:Name="NavHome" GroupName="nav" Tag="home" Checked="Nav_Checked" IsChecked="True"
-                                 Style="{StaticResource NavButton}" AutomationProperties.Name="游戏主页">
-                        <DockPanel>
-                            <Path Style="{StaticResource NavIcon}" Data="{StaticResource HomeIcon}" />
-                            <TextBlock Text="游戏主页" VerticalAlignment="Center" />
-                        </DockPanel>
-                    </RadioButton>
-                    <RadioButton x:Name="NavInstance" GroupName="nav" Tag="instance" Checked="Nav_Checked"
-                                 Style="{StaticResource NavButton}" AutomationProperties.Name="实例管理">
-                        <DockPanel>
-                            <Path Style="{StaticResource NavIcon}" Data="{StaticResource CubeIcon}" />
-                            <TextBlock Text="实例管理" VerticalAlignment="Center" />
-                        </DockPanel>
-                    </RadioButton>
-                    <RadioButton x:Name="NavDownload" GroupName="nav" Tag="download" Checked="Nav_Checked"
-                                 Style="{StaticResource NavButton}" AutomationProperties.Name="下载中心">
-                        <DockPanel>
-                            <Path Style="{StaticResource NavIcon}" Data="{StaticResource CloudIcon}" />
-                            <TextBlock Text="下载中心" VerticalAlignment="Center" />
-                        </DockPanel>
-                    </RadioButton>
-                    <RadioButton x:Name="NavOnline" GroupName="nav" Tag="online" Checked="Nav_Checked"
-                                 Style="{StaticResource NavButton}" AutomationProperties.Name="联机">
-                        <DockPanel>
-                            <Path Style="{StaticResource NavIcon}" Data="{StaticResource GlobeIcon}" />
-                            <TextBlock Text="联机" VerticalAlignment="Center" />
-                        </DockPanel>
-                    </RadioButton>
-                    <RadioButton x:Name="NavExperimental" GroupName="nav" Tag="experimental" Checked="Nav_Checked"
-                                 Style="{StaticResource NavButton}" AutomationProperties.Name="实验性功能">
-                        <DockPanel>
-                            <Path Style="{StaticResource NavIcon}" Data="{StaticResource SparkIcon}" />
-                            <TextBlock Text="实验性功能" VerticalAlignment="Center" />
-                        </DockPanel>
-                    </RadioButton>
-                    </StackPanel>
+                    <Grid VerticalAlignment="Top">
+                        <ui:LiquidLens Source="{Binding ElementName=BackdropMedia}" Tint="{DynamicResource GlassTint}"
+                                       Visibility="{DynamicResource GlassVisibility}" Margin="8,-4" />
+                        <StackPanel>
+                            <RadioButton x:Name="NavHome" GroupName="nav" Tag="home" Checked="Nav_Checked" IsChecked="True"
+                                         Style="{StaticResource NavButton}" AutomationProperties.Name="游戏主页">
+                                <DockPanel>
+                                    <Path Style="{StaticResource NavIcon}" Data="{StaticResource HomeIcon}" />
+                                    <TextBlock Text="游戏主页" VerticalAlignment="Center" />
+                                </DockPanel>
+                            </RadioButton>
+                            <RadioButton x:Name="NavInstance" GroupName="nav" Tag="instance" Checked="Nav_Checked"
+                                         Style="{StaticResource NavButton}" AutomationProperties.Name="实例管理">
+                                <DockPanel>
+                                    <Path Style="{StaticResource NavIcon}" Data="{StaticResource CubeIcon}" />
+                                    <TextBlock Text="实例管理" VerticalAlignment="Center" />
+                                </DockPanel>
+                            </RadioButton>
+                            <RadioButton x:Name="NavDownload" GroupName="nav" Tag="download" Checked="Nav_Checked"
+                                         Style="{StaticResource NavButton}" AutomationProperties.Name="下载中心">
+                                <DockPanel>
+                                    <Path Style="{StaticResource NavIcon}" Data="{StaticResource CloudIcon}" />
+                                    <TextBlock Text="下载中心" VerticalAlignment="Center" />
+                                </DockPanel>
+                            </RadioButton>
+                            <RadioButton x:Name="NavOnline" GroupName="nav" Tag="online" Checked="Nav_Checked"
+                                         Style="{StaticResource NavButton}" AutomationProperties.Name="联机">
+                                <DockPanel>
+                                    <Path Style="{StaticResource NavIcon}" Data="{StaticResource GlobeIcon}" />
+                                    <TextBlock Text="联机" VerticalAlignment="Center" />
+                                </DockPanel>
+                            </RadioButton>
+                            <RadioButton x:Name="NavExperimental" GroupName="nav" Tag="experimental" Checked="Nav_Checked"
+                                         Style="{StaticResource NavButton}" AutomationProperties.Name="实验性功能">
+                                <DockPanel>
+                                    <Path Style="{StaticResource NavIcon}" Data="{StaticResource SparkIcon}" />
+                                    <TextBlock Text="实验性功能" VerticalAlignment="Center" />
+                                </DockPanel>
+                            </RadioButton>
+                        </StackPanel>
+                    </Grid>
                 </DockPanel>
             </Border>
             <Border x:Name="NavIndicator" Width="3" Height="18" CornerRadius="1.5" Margin="19,0,0,0"
@@ -238,6 +285,7 @@
                 <DockPanel Background="Transparent" MouseLeftButtonDown="TitleBar_MouseDown" Margin="0,0,0,8">
                     <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center" Margin="14,0,17,0">
                         <Button x:Name="ThemeButton" Style="{StaticResource QuietButton}" Click="ThemeButton_Click"
+                                ui:LiquidLens.Source="{Binding ElementName=BackdropMedia}" ui:LiquidLens.Tint="{DynamicResource GlassTint}"
                                 AutomationProperties.Name="切换主题" Padding="11,7" Background="{DynamicResource ControlBrush}">
                             <StackPanel Orientation="Horizontal">
                                 <Path x:Name="ThemeIcon" Style="{StaticResource Glyph}" Stroke="{DynamicResource AccentBrush}" Data="{StaticResource MoonIcon}" />
@@ -407,10 +455,12 @@
                         <ScrollViewer x:Name="HomeLaunchPane" Grid.Column="2" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" SizeChanged="HomeLaunchPane_SizeChanged">
                             <StackPanel Margin="0,0,4,0">
                                 <Grid x:Name="HomeBanner" MinHeight="205">
-                                    <Border Background="{DynamicResource CardBrush}" CornerRadius="19" />
-                                    <Border x:Name="BannerImage" Background="{StaticResource LaunchBackdrop}" CornerRadius="19"
-                                            IsVisibleChanged="PageBanner_IsVisibleChanged" />
-                                    <Border x:Name="PreviousBanner" Opacity="0" IsHitTestVisible="False" CornerRadius="19" />
+                                    <Grid x:Name="BannerScene" IsHitTestVisible="False">
+                                        <Border Background="{DynamicResource CardBrush}" CornerRadius="19" />
+                                        <Border x:Name="BannerImage" Background="{DynamicResource LaunchBackdrop}" CornerRadius="19"
+                                                IsVisibleChanged="PageBanner_IsVisibleChanged" />
+                                        <Border x:Name="PreviousBanner" Opacity="0" IsHitTestVisible="False" CornerRadius="19" />
+                                    </Grid>
                                     <Border Background="{DynamicResource HeroShade}" BorderThickness="1" BorderBrush="#21FFFFFF" CornerRadius="19" />
                                     <Border IsHitTestVisible="False" Background="{StaticResource LaunchBottomShade}" CornerRadius="19" />
                                     <Grid Margin="22,16,22,19">
@@ -428,6 +478,7 @@
                                             <TextBlock x:Name="VersionSub" FontSize="14" Foreground="#EBEAFB" TextTrimming="CharacterEllipsis" />
                                             <StackPanel Orientation="Horizontal" Margin="0,17,0,0">
                                                 <Button x:Name="StartButton" Style="{StaticResource AccentButton}" Width="164" Height="50"
+                                                        ui:LiquidLens.Source="{Binding ElementName=BannerScene}" ui:LiquidLens.Tint="{DynamicResource GlassActionTint}"
                                                         AutomationProperties.Name="{Binding Text, ElementName=StartText}" Click="StartButton_Click">
                                                     <StackPanel Orientation="Horizontal">
                                                         <Path x:Name="StartIcon" Data="{StaticResource PlayIcon}" Stretch="Uniform" Fill="White"
@@ -436,7 +487,8 @@
                                                                    Margin="12,0,0,0" VerticalAlignment="Center" />
                                                     </StackPanel>
                                                 </Button>
-                                                <Button Style="{StaticResource IconButton}" Margin="10,0,0,0" Width="44" Height="50"
+                                                <Button x:Name="FolderButton" Style="{StaticResource IconButton}" Margin="10,0,0,0" Width="44" Height="50"
+                                                        ui:LiquidLens.Source="{Binding ElementName=BannerScene}" ui:LiquidLens.Tint="{DynamicResource GlassFolderTint}"
                                                         Background="#34FFFFFF" BorderThickness="1" BorderBrush="#50FFFFFF" ToolTip="打开当前实例目录"
                                                         Click="OpenGameDir_Click">
                                                     <Path Style="{StaticResource Glyph}" Data="{StaticResource FolderIcon}"
@@ -448,9 +500,16 @@
                                 </Grid>
 
                                 <UniformGrid x:Name="HomeInstanceActions" Rows="1" Margin="0,12,0,0">
-                                    <Button Content="管理实例" Click="ManageSelected_Click" Margin="0,0,5,0" />
+                                    <UniformGrid.Resources>
+                                        <Style TargetType="Button" BasedOn="{StaticResource FlatButton}">
+                                            <Setter Property="Padding" Value="8,8" />
+                                            <Setter Property="ui:LiquidLens.Source" Value="{Binding ElementName=BackdropMedia}" />
+                                            <Setter Property="ui:LiquidLens.Tint" Value="{DynamicResource GlassTint}" />
+                                        </Style>
+                                    </UniformGrid.Resources>
+                                    <Button x:Name="ManageButton" Content="管理实例" Click="ManageSelected_Click" Margin="0,0,5,0" />
                                     <Button x:Name="CheckButton" Content="检查文件" Click="CheckIntegrity_Click" Margin="5,0" />
-                                    <Button Content="导入文件…" Click="ImportLocalFiles_Click" Margin="5,0,0,0" />
+                                    <Button x:Name="ImportButton" Content="导入文件…" Click="ImportLocalFiles_Click" Margin="5,0,0,0" />
                                 </UniformGrid>
 
                                 <Border x:Name="HomeRuntimeCard" Style="{StaticResource Card}" Padding="17,13" Margin="0,12,0,0">
@@ -785,18 +844,9 @@
                                             <RadioButton x:Name="TwilightGlassOption" Tag="TwilightGlass" GroupName="theme" HorizontalContentAlignment="Stretch"
                                                          Margin="0,12,6,0" Padding="10" Checked="ThemeOption_Checked" AutomationProperties.Name="暮樱·液态玻璃">
                                                 <StackPanel>
-                                                    <Grid Height="108">
-                                                        <Border CornerRadius="12" Background="{DynamicResource TwilightGlassPreview}" />
-                                                        <Border CornerRadius="12" BorderBrush="#B2EAD9FF" BorderThickness="1">
-                                                            <Border.Background>
-                                                                <LinearGradientBrush StartPoint="0,0" EndPoint="0.8,1">
-                                                                    <GradientStop Color="#61C3A9F0" Offset="0" />
-                                                                    <GradientStop Color="#21534878" Offset="0.48" />
-                                                                    <GradientStop Color="#56534878" Offset="1" />
-                                                                </LinearGradientBrush>
-                                                            </Border.Background>
-                                                        </Border>
-                                                    </Grid>
+                                                    <Control Template="{StaticResource GlassThemePreview}" Focusable="False"
+                                                             Background="{StaticResource TwilightGlassPreview}" Foreground="White"
+                                                             ui:LiquidLens.Tint="#72181430" />
                                                     <StackPanel Orientation="Horizontal" Margin="4,10,0,3">
                                                         <Path Style="{StaticResource Glyph}" Data="{StaticResource MoonIcon}" Margin="0,0,9,0" />
                                                         <TextBlock Text="暮樱·液态玻璃" />
@@ -806,18 +856,9 @@
                                             <RadioButton x:Name="CoastGlassOption" Tag="CoastGlass" GroupName="theme" HorizontalContentAlignment="Stretch"
                                                          Margin="6,12,0,0" Padding="10" Checked="ThemeOption_Checked" AutomationProperties.Name="晴屿·液态玻璃">
                                                 <StackPanel>
-                                                    <Grid Height="108">
-                                                        <Border CornerRadius="12" Background="{DynamicResource CoastGlassPreview}" />
-                                                        <Border CornerRadius="12" BorderBrush="#D8FFFFFF" BorderThickness="1">
-                                                            <Border.Background>
-                                                                <LinearGradientBrush StartPoint="0,0" EndPoint="0.8,1">
-                                                                    <GradientStop Color="#9EFFFFFF" Offset="0" />
-                                                                    <GradientStop Color="#24F2FFFC" Offset="0.48" />
-                                                                    <GradientStop Color="#68DDF8FF" Offset="1" />
-                                                                </LinearGradientBrush>
-                                                            </Border.Background>
-                                                        </Border>
-                                                    </Grid>
+                                                    <Control Template="{StaticResource GlassThemePreview}" Focusable="False"
+                                                             Background="{StaticResource CoastGlassPreview}" Foreground="#143340"
+                                                             ui:LiquidLens.Tint="#87EFFBFC" />
                                                     <StackPanel Orientation="Horizontal" Margin="4,10,0,3">
                                                         <Path Style="{StaticResource Glyph}" Data="{StaticResource SunIcon}" Margin="0,0,9,0" />
                                                         <TextBlock Text="晴屿·液态玻璃" />
@@ -825,6 +866,9 @@
                                                 </StackPanel>
                                             </RadioButton>
                                         </UniformGrid>
+                                        <CheckBox x:Name="ReduceGlassBox" Content="降低玻璃透明度" Margin="0,0,0,18"
+                                                  Visibility="{DynamicResource GlassVisibility}" ToolTip="加深导航和按钮的底色，方便在复杂背景上阅读"
+                                                  Checked="ReduceGlass_Changed" Unchecked="ReduceGlass_Changed" />
                                         <Border Height="1" Background="{DynamicResource LineBrush}" Margin="0,0,0,20" />
                                         <TextBlock Text="界面亮度" Style="{StaticResource SectionTitle}" />
                                         <DockPanel Margin="0,10,0,16">

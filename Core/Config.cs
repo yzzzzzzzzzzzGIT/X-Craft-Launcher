@@ -45,6 +45,7 @@ namespace XCraft.Core
         public int ThemeMode { get; set; }
         public int DarkAppearanceBrightness { get; set; } = 0;
         public int LightAppearanceBrightness { get; set; } = 100;
+        public bool ReduceGlassTransparency { get; set; }
         public string BackgroundImagePath { get; set; } = "";
         public string BackgroundVideoPath { get; set; } = "";
         public string HomeBannerImagePath { get; set; } = "";

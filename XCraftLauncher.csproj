@@ -16,7 +16,7 @@
     <AutoGenerateBindingRedirects>true</AutoGenerateBindingRedirects>
     <LangVersion>latest</LangVersion>
     <Deterministic>true</Deterministic>
-    <ProductVersion>1.1.0</ProductVersion>
+    <ProductVersion>1.1.1</ProductVersion>
     <AssemblyTitle>X Craft Launcher</AssemblyTitle>
     <Product>X Craft Launcher</Product>
     <Company>XCraft</Company>
@@ -146,6 +146,8 @@
     <Compile Include="Themes\LiquidGlass.cs" />
     <Resource Include="Themes\LiquidBackdrop.ps" />
     <None Include="Themes\LiquidBackdrop.hlsl" />
+    <Resource Include="Themes\FrostedBackdrop.ps" />
+    <None Include="Themes\FrostedBackdrop.hlsl" />
     <Compile Include="Themes\SearchThumbnail.cs" />
     <Compile Include="Views\UiProgress.cs" />
     <Compile Include="Views\AdditionalFeaturesView.cs" />

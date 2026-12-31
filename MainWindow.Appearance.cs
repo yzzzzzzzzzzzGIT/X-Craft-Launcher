@@ -16,8 +16,8 @@ namespace XCraft
         private const string ImageFilter = "图片|*.png;*.jpg;*.jpeg;*.bmp;*.gif;*.tif;*.tiff;*.webp|所有文件|*.*";
         private const string VideoFilter = "视频|*.mp4;*.m4v;*.wmv;*.avi;*.mov;*.webm;*.mkv|所有文件|*.*";
         private ResourceDictionary _glassPalette;
-        private LiquidBackdropEffect _backdropEffect;
-        private readonly BlurEffect _backdropFrostEffect = new BlurEffect { Radius = 12, RenderingBias = RenderingBias.Performance };
+        private FrostedBackdropEffect _diffusion;
+        private readonly BlurEffect _frost = new BlurEffect { Radius = 12, RenderingBias = RenderingBias.Performance };
         private MediaElement _backdropVideo;
         private MediaPlayer _homeBannerVideo;
         private MediaPlayer _aboutBannerVideo;
@@ -129,21 +129,50 @@ namespace XCraft
             InterfaceBrightnessLayer.Opacity = light ? (1 - level) * 0.30 : level * 0.22;
         }
 
+        private void ReduceGlass_Changed(object sender, RoutedEventArgs e)
+        {
+            if (!_configApplied) return;
+            _config.ReduceGlassTransparency = ReduceGlassBox.IsChecked == true;
+            LoadPalette(_config.Theme);
+            _config.Save();
+        }
+
         private void ApplyBackdropMaterial()
         {
             bool liquid = IsLiquidTheme(_config.Theme);
-            if (liquid && _backdropEffect == null) _backdropEffect = new LiquidBackdropEffect();
-            BackdropMedia.Effect = liquid ? _backdropEffect : null;
-            BackdropFrost.Effect = liquid ? _backdropFrostEffect : null;
-            if (liquid) _backdropEffect.Resize(BackdropMedia.ActualWidth, BackdropMedia.ActualHeight);
-            BackdropGlassTint.Visibility = liquid ? Visibility.Visible : Visibility.Collapsed;
+            bool light = IsLightTheme(_config.Theme);
+            if (liquid)
+            {
+                if (_diffusion == null) _diffusion = new FrostedBackdropEffect();
+                _diffusion.Resize(BackdropDiffusion.ActualWidth, BackdropDiffusion.ActualHeight);
+            }
+            BackdropDiffusion.Effect = liquid ? _diffusion : null;
+            BackdropFrost.Effect = liquid ? _frost : null;
             BackdropArtwork.Visibility = liquid || _backdropImage != null ? Visibility.Visible : Visibility.Collapsed;
-            bool hasBackdrop = liquid || _backdropImage != null || _backdropVideo != null;
-            BackdropThemeLayer.Background = hasBackdrop ? new SolidColorBrush(IsLightTheme(_config.Theme)
-                ? Color.FromArgb(0x94, 234, 249, 248)
-                : Color.FromArgb(0x9F, 15, 12, 30)) : null;
+            if (liquid || _backdropImage != null || _backdropVideo != null)
+                BackdropThemeLayer.Background = new SolidColorBrush(light
+                    ? Color.FromArgb(0x94, 234, 249, 248)
+                    : Color.FromArgb(0x9F, 15, 12, 30));
+            else
+                BackdropThemeLayer.Background = null;
+        }
+
+        private void BackdropDiffusion_SizeChanged(object sender, SizeChangedEventArgs e)
+        {
+            if (BackdropDiffusion.Effect != null) _diffusion.Resize(e.NewSize.Width, e.NewSize.Height);
+        }
+
+        private void ApplyGlassControls(bool light, bool liquid)
+        {
+            SidebarFrame.Resources = liquid ? LiquidGlass.NavigationPalette(light) : new ResourceDictionary();
             WindowFrame.SetResourceReference(Border.BorderBrushProperty, liquid ? "CardLineBrush" : "LineBrush");
-            UpdateBackdropFrame();
+            ThemeButton.Width = ThemeButton.Height = liquid ? 38 : double.NaN;
+            FolderButton.Width = liquid ? FolderButton.Height : 44;
+            foreach (Button button in new[] { ThemeButton, StartButton, FolderButton, ManageButton, CheckButton, ImportButton })
+            {
+                if (liquid) button.SetResourceReference(Control.TemplateProperty, "GlassButtonTemplate");
+                else button.ClearValue(Control.TemplateProperty);
+            }
         }
 
         private void UpdateBackdropFrame()
@@ -160,11 +189,6 @@ namespace XCraft
             double radius = WindowFrame.CornerRadius.TopLeft;
             ShellLayout.Clip = radius == 0 ? null : new RectangleGeometry(
                 new Rect(0, 0, ShellLayout.ActualWidth, ShellLayout.ActualHeight), radius, radius);
-        }
-
-        private void BackdropMedia_SizeChanged(object sender, SizeChangedEventArgs e)
-        {
-            if (BackdropMedia.Effect != null) _backdropEffect.Resize(e.NewSize.Width, e.NewSize.Height);
         }
 
         private void RestoreBackdrop()

@@ -641,10 +641,14 @@ namespace XCraft.Views
             ActionButton(actions, "检测文字对比度", () =>
             {
                 var text = (SolidColorBrush)FindResource("TextBrush");
-                var surface = (SolidColorBrush)FindResource("CardBrush");
+                var surface = (Brush)FindResource("CardBrush");
+                // 毛玻璃各色标共用底色，透明度不同，实际对比度还取决于窗口背景。
+                Color colour = surface is SolidColorBrush solid ? solid.Color :
+                    ((GradientBrush)surface).GradientStops[0].Color;
                 double a = Luminance(text.Color);
-                double b = Luminance(surface.Color);
-                output.Text = $"当前主题文字与卡片底色的对比度 {(Math.Max(a, b) + .05) / (Math.Min(a, b) + .05):F2}:1";
+                double b = Luminance(colour);
+                output.Text = $"当前主题文字与卡片底色的对比度 {(Math.Max(a, b) + .05) / (Math.Min(a, b) + .05):F2}:1"
+                    + (colour.A < 255 ? "（按底色估算，实际值随背景变化）" : "");
             });
             AsyncButton(actions, "计时 UI 调度", async () =>
             {

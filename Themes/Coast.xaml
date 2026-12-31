@@ -38,4 +38,7 @@
         <GradientStop Color="#000F2F3A" Offset="0.64" />
     </LinearGradientBrush>
     <ImageBrush x:Key="PanoramaBrush" ImageSource="/Assets/Coast.png" Stretch="UniformToFill" />
+    <!-- 方形横幅取海岛全景右侧，灯塔留在标题右边。 -->
+    <ImageBrush x:Key="LaunchBackdrop" ImageSource="/Assets/Coast.png" Stretch="UniformToFill"
+                ViewboxUnits="RelativeToBoundingBox" Viewbox="0.4,0,0.6,1" />
 </ResourceDictionary>

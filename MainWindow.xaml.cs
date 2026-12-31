@@ -324,18 +324,22 @@ namespace XCraft
             var dictionaries = Application.Current.Resources.MergedDictionaries;
             if (_glassPalette != null) dictionaries.Remove(_glassPalette);
             if (dictionaries[0] != palette) dictionaries[0] = palette;
-            _glassPalette = IsLiquidTheme(theme) ? LiquidGlass.CreatePalette(IsLightTheme(theme)) : null;
+            _glassPalette = IsLiquidTheme(theme)
+                ? LiquidGlass.CreatePalette(IsLightTheme(theme), _config.ReduceGlassTransparency) : null;
             if (_glassPalette != null) dictionaries.Add(_glassPalette);
         }
 
         private void UpdateThemeUi()
         {
             bool coast = IsLightTheme(_config.Theme);
+            bool liquid = IsLiquidTheme(_config.Theme);
             ThemeIcon.Data = (Geometry)FindResource(coast ? "SunIcon" : "MoonIcon");
             ThemeButton.ToolTip = "切换主题";
-            GetThemeOption(coast, IsLiquidTheme(_config.Theme)).IsChecked = true;
+            GetThemeOption(coast, liquid).IsChecked = true;
             UpdateInterfaceBrightness();
             ApplyBackdropMaterial();
+            ApplyGlassControls(coast, liquid);
+            UpdateBackdropFrame();
         }
 
         private void ThemeButton_Click(object sender, RoutedEventArgs e)
@@ -738,6 +742,7 @@ namespace XCraft
 
         private void ApplyConfigCore()
         {
+            ReduceGlassBox.IsChecked = _config.ReduceGlassTransparency;
             UpdateThemeUi();
             ThemeModeBox.SelectedIndex = Math.Max(0, Math.Min(2, _config.ThemeMode));
             UpdateAutomaticTheme();

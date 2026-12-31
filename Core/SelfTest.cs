@@ -5,6 +5,10 @@ using System.IO.Compression;
 using System.Linq;
 using System.Text;
 using System.Threading;
+using System.Windows;
+using System.Windows.Media;
+using System.Windows.Media.Imaging;
+using XCraft.Themes;
 
 namespace XCraft.Core
 {
@@ -58,6 +62,7 @@ namespace XCraft.Core
                 TestAccountSkinCache();
                 TestCapeRequests();
                 TestConfigMigration(root);
+                TestLiquidGlass();
                 TestResourceListFormat();
                 TestCategoryRules();
                 TestModCombinationFilter();
@@ -2001,6 +2006,71 @@ namespace XCraft.Core
             Ok("迁移保留 AppData 中的现有配置", File.ReadAllText(migrated) == "previous" && File.Exists(legacy) &&
                 Config.DataDirectory == Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
                     "X Craft Launcher"), Config.DataDirectory);
+        }
+
+        private static void TestLiquidGlass()
+        {
+            // 绿条距左边缘 10 像素，折射后在第 4 像素处也应可见。中央红线应保持锐利。
+            var effect = new LiquidBackdropEffect();
+            effect.Configure(new Size(100, 50), Color.FromArgb(0, 0, 0, 0));
+            var visual = new DrawingVisual { Effect = effect };
+            using (var context = visual.RenderOpen())
+            {
+                context.DrawRectangle(Brushes.Black, null, new Rect(0, 0, 100, 50));
+                context.DrawRectangle(Brushes.Lime, null, new Rect(10, 0, 6, 50));
+                context.DrawRectangle(Brushes.Red, null, new Rect(49, 0, 2, 50));
+            }
+
+            byte[] Render()
+            {
+                var bitmap = new RenderTargetBitmap(100, 50, 96, 96, PixelFormats.Pbgra32);
+                bitmap.Render(visual);
+                var pixels = new byte[100 * 50 * 4];
+                bitmap.CopyPixels(pixels, 100 * 4, 0);
+                return pixels;
+            }
+
+            const int edge = (25 * 100 + 4) * 4;
+            const int centre = (25 * 100 + 50) * 4;
+            byte[] normal = Render();
+            Ok("液态玻璃边缘折射且圆角外透明", normal[3] == 0 && normal[edge + 1] > normal[edge + 2] + 100,
+                "G=" + normal[edge + 1]);
+            Ok("液态玻璃中心不模糊", normal[centre + 2] > 190 && normal[centre + 2 + 8] < 15,
+                "R=" + normal[centre + 2]);
+            effect.SetLight(null, true);
+            byte[] pressed = Render();
+            Ok("按下改变折射范围", pressed[edge + 1] < normal[edge + 1] - 80, "G=" + pressed[edge + 1]);
+            effect.SetLight(new Vector(-0.9, 0), false);
+            byte[] left = Render();
+            effect.SetLight(new Vector(0.9, 0), false);
+            byte[] right = Render();
+            const int offset = 30 * 4;
+            Ok("玻璃高光跟随指针", left[centre - offset] > right[centre - offset] &&
+                left[centre + offset] < right[centre + offset], "左侧与右侧亮度交换");
+
+            var frost = new FrostedBackdropEffect();
+            frost.Resize(100, 50);
+            visual.Effect = frost;
+            byte[] diffuse = Render();
+            Ok("毛玻璃底层单独柔化背景", diffuse[centre + 2] < normal[centre + 2] && diffuse[centre + 2 + 16] > 0,
+                "R=" + diffuse[centre + 2]);
+
+            foreach (bool light in new[] { false, true })
+            {
+                string theme = light ? "Coast" : "Twilight";
+                var clear = LiquidGlass.CreatePalette(light, false);
+                var tinted = LiquidGlass.CreatePalette(light, true);
+                var surfaces = new[] { "CardBrush", "SidebarBrush", "ControlBrush", "InputBrush" };
+                Ok("玻璃主题保留半透明毛玻璃表面", surfaces.All(key => clear[key] is GradientBrush brush &&
+                    brush.GradientStops.All(stop => stop.Color.A > 0 && stop.Color.A < 255)), theme);
+                Ok("降低透明度只调整液态玻璃", ((Color)tinted["GlassTint"]).A > ((Color)clear["GlassTint"]).A &&
+                    surfaces.All(key => ((GradientBrush)clear[key]).GradientStops.Select(s => s.Color)
+                        .SequenceEqual(((GradientBrush)tinted[key]).GradientStops.Select(s => s.Color))), theme);
+                var palette = new ResourceDictionary { Source = new Uri("pack://application:,,,/Themes/" + theme + ".xaml") };
+                string asset = ((ImageBrush)palette["LaunchBackdrop"]).ImageSource.ToString();
+                Ok("主页默认横幅随深浅主题切换", asset.EndsWith(light ? "Coast.png" : "LaunchSquare.jpg",
+                    StringComparison.OrdinalIgnoreCase), theme + " / " + asset);
+            }
         }
 
         private static void TestZhNames()

@@ -76,6 +76,9 @@
     <CornerRadius x:Key="CardCornerRadius">16</CornerRadius>
     <CornerRadius x:Key="ButtonCornerRadius">10</CornerRadius>
     <SolidColorBrush x:Key="ButtonSheen" Color="Transparent" />
+    <CornerRadius x:Key="ChoiceRadius">10</CornerRadius>
+    <Visibility x:Key="GlassVisibility">Collapsed</Visibility>
+    <Visibility x:Key="PlainVisibility">Visible</Visibility>
 
     <Style x:Key="Card" TargetType="Border">
         <Setter Property="CornerRadius" Value="{DynamicResource CardCornerRadius}" />
@@ -188,8 +191,8 @@
             <Setter.Value>
                 <ControlTemplate TargetType="RadioButton">
                     <Grid Background="Transparent">
-                        <Border x:Name="Hover" CornerRadius="10" Background="{DynamicResource HoverBrush}" Opacity="0" />
-                        <Border x:Name="Choice" CornerRadius="10" Background="{DynamicResource AccentTintBrush}" Opacity="0" />
+                        <Border x:Name="Hover" CornerRadius="{DynamicResource ChoiceRadius}" Background="{DynamicResource HoverBrush}" Opacity="0" />
+                        <Border x:Name="Choice" CornerRadius="{DynamicResource ChoiceRadius}" Background="{DynamicResource AccentTintBrush}" Opacity="0" />
                         <ContentPresenter x:Name="Presenter" HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}"
                                           VerticalAlignment="Center" Margin="{TemplateBinding Padding}" />
                     </Grid>
@@ -545,13 +548,19 @@
             <Setter.Value>
                 <ControlTemplate TargetType="Slider">
                     <Grid VerticalAlignment="Center" Background="Transparent">
-                        <Border Height="5" CornerRadius="3" Background="{DynamicResource TrackBrush}" />
+                        <!-- 滑杆与滑块分开绘制，拖动时只折射下方的轨道。 -->
+                        <Grid x:Name="Rail" Margin="-8,0" Height="24" IsHitTestVisible="False">
+                            <Border Height="5" Margin="8,0" CornerRadius="3" Background="{DynamicResource TrackBrush}" />
+                            <Grid HorizontalAlignment="Left" Margin="8,0,0,0" Width="{Binding ActualWidth, ElementName=Decrease}">
+                                <Border Height="5" CornerRadius="3" Margin="0,0,-7,0" Background="{DynamicResource PrimaryBrush}" />
+                            </Grid>
+                        </Grid>
                         <Track x:Name="PART_Track">
                             <Track.DecreaseRepeatButton>
-                                <RepeatButton Command="Slider.DecreaseLarge" Focusable="False">
+                                <RepeatButton x:Name="Decrease" Command="Slider.DecreaseLarge" Focusable="False">
                                     <RepeatButton.Template>
                                         <ControlTemplate TargetType="RepeatButton">
-                                            <Border Height="5" CornerRadius="3" Margin="0,0,-7,0" Background="{DynamicResource PrimaryBrush}" />
+                                            <Border Background="Transparent" />
                                         </ControlTemplate>
                                     </RepeatButton.Template>
                                 </RepeatButton>
@@ -560,17 +569,23 @@
                                 <RepeatButton Command="Slider.IncreaseLarge" Opacity="0" Focusable="False" />
                             </Track.IncreaseRepeatButton>
                             <Track.Thumb>
-                                <Thumb Width="16" Height="16" Cursor="Hand">
-                                    <Thumb.Template>
-                                        <ControlTemplate TargetType="Thumb">
-                                            <Ellipse Fill="White" Stroke="{DynamicResource AccentDarkBrush}" StrokeThickness="4" />
-                                        </ControlTemplate>
-                                    </Thumb.Template>
-                                </Thumb>
+                                <Thumb x:Name="Handle" Width="16" Height="16" Cursor="Hand" Opacity="0" />
                             </Track.Thumb>
                         </Track>
+                        <DockPanel IsHitTestVisible="False">
+                            <Border Width="{Binding ActualWidth, ElementName=Decrease}" />
+                            <Grid Width="16" Height="16" HorizontalAlignment="Left">
+                                <Ellipse x:Name="Grip" Fill="White" Stroke="{DynamicResource AccentDarkBrush}" StrokeThickness="4" />
+                                <ui:LiquidLens x:Name="Lens" Margin="-8,-4" Visibility="Collapsed"
+                                               Source="{Binding ElementName=Rail}" Tint="{DynamicResource GlassGripTint}" />
+                            </Grid>
+                        </DockPanel>
                     </Grid>
                     <ControlTemplate.Triggers>
+                        <Trigger SourceName="Handle" Property="Thumb.IsDragging" Value="True">
+                            <Setter TargetName="Grip" Property="Visibility" Value="{DynamicResource PlainVisibility}" />
+                            <Setter TargetName="Lens" Property="Visibility" Value="{DynamicResource GlassVisibility}" />
+                        </Trigger>
                         <Trigger Property="IsEnabled" Value="False"><Setter Property="Opacity" Value="0.5" /></Trigger>
                     </ControlTemplate.Triggers>
                 </ControlTemplate>

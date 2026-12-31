@@ -16,7 +16,7 @@ namespace XCraft.Themes
         public static bool ReduceMotion { get; set; }
         public static bool AnimatePageTransitions { get; set; } = true;
         public static double DurationScale { get; set; } = 1;
-        private static bool Enabled => !ReduceMotion && SystemParameters.ClientAreaAnimation;
+        internal static bool Enabled => !ReduceMotion && SystemParameters.ClientAreaAnimation;
 
         private static DoubleAnimation Ease(double from, double to, int milliseconds)
         {
